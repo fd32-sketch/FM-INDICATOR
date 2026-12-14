@@ -1,0 +1,3123 @@
+//@version=6
+// FM° - Phase 2 build (POI tag on closures; setup checklist rows + T-Spot tested mark; clean view + more correlated pairs + C5 / C6 numbering extension + C4 rule + wick 50% + continuation SMT
+//  + T-Spot timing, CISD level search and FVG 50% switches + Ideal Formation tag / series-open line + HTF POI display)
+// Changes on top of Phase 2: View = Clean (default), Early CISD To Keep, stray candle-separator fix, South African time defaults,
+// forex kill-zone defaults (site), generic correlated-pair table for forex / crypto, correlation row in the info table.
+// Built on the Phase 1 corrected script. Rules taken from the TTrades site are marked "site"; anything the
+// site does not publish is marked "assumption" in the tooltip or comments.
+// Added / changed in Phase 2:
+//  - C2 closure AND C3 closure formations, with C2 / C3 / C4 show-hide toggles
+//  - Auto Bias 1 / 2 (higher fractal model filter), manual bias kept
+//  - SMT divergence and PSP (correlated assets), with display options and labels (C2+PSP / C3+PSP)
+//  - Formation Liquidity, Time Filter (3 windows), Calculated Bars, Warning/Error messages
+//  - Protected swing LINES + width + colours, Previous EQ, C1 sweep display options, HTF candle size
+//  - Candle Separators (C1 / C2 / C3 / C4 vertical lines + labels)
+//  - History now works like TTrades: 0 = current model only, each +1 adds a bullish and a bearish setup
+//  - Removed: BSL/SSL, custom alert template, Date row, pairs that TTrades does not document
+//  - Key Levels, Sessions and the 4H / Daily candle blocks are optional and OFF by default
+indicator("FM°", overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_bars_back = 2000)
+
+//#region [INPUTS]
+
+grpAlert     = 'Alert Settings'
+showAlerts   = input.bool(true, 'Alerts?', group = grpAlert, tooltip = "To turn on the alerts, follow these steps:\n\n1) Make sure that the 'Alerts?' toggle is ON and at least one alert type below is ON.\n2) Find, and click on, the three dots next to the indicator title on the top left of your chart, or right-click on the indicator on the chart.\n3) Click 'Add Alert on FM°' and choose 'Any alert() function call'.\n4) Choose the Alert Name, if you wish, and confirm by clicking 'Create'.\n\nThe 'Alerts?' toggle is the master switch for every alert type.")
+alertModel   = input.bool(true,  'Model Candles',      group = grpAlert, inline = 'al1', tooltip = "Fires when a full model prints: a higher timeframe C2 or C3 closure paired with the lower timeframe CISD. The alert says Candle 2, Candle 3 or Candle 4.\n\nAssumption: 'Candle 4' fires when a confirmed C2 model moves into its C4 candle.")
+alertEarly   = input.bool(false, 'Early CISD',         group = grpAlert, inline = 'al1', tooltip = "Fires on a 'Potential Candle 2': an Early CISD that closes beyond its level while the HTF candle has swept the previous HTF high or low. Needs 'Early CISD' ON in Model Style.")
+alertSmt     = input.bool(false, 'SMT Divergence',     group = grpAlert, inline = 'al2', tooltip = "Fires when an SMT divergence is found together with an Early CISD (if Early CISD is ON) or with the model formation (if Early CISD is OFF). Needs SMT enabled in Asset Correlation.")
+alertProt    = input.bool(true,  'Protected Swings',   group = grpAlert, inline = 'al2', tooltip = 'Fires when a protected swing (continuation) is confirmed.')
+alertTspot   = input.bool(false, 'T-Spot Tested',      group = grpAlert, inline = 'al3', tooltip = "OUR ADDITION, not one of the site's four alert types. Fires once per T-Spot when price reaches the EQ edge of the box after the CISD is confirmed (see 'T-Spot Tested Mark' in Model Style).")
+showWarnings = input.bool(true, 'Warning and Error Messages', group = grpAlert, tooltip = 'Shows warnings in the info table, for example when the chart timeframe is above the selected fractal or no higher fractal exists for Auto Bias.')
+
+grpBias    = 'Overall Bias'
+biasMode   = input.string('Neutral', 'Bias', options = ['Neutral', 'Bullish', 'Bearish', 'Auto Bias 1', 'Auto Bias 2'], group = grpBias, tooltip = "Neutral shows every model. Bullish / Bearish show only that direction.\n\nAuto Bias 1 follows the higher fractal one step above your selected fractal (example from the site: 5m-1H -> 15m-4H). Auto Bias 2 follows two steps above (5m-1H -> 1H-1D). Only models in line with that higher model are shown, so nothing is shown while no higher model is active.\n\nAssumption: the ladder is 1m-15m, 3m-30m, 5m-1H, 15m-4H, 1H-1D, 4H-1W (only the 5m-1H example is stated on the site).")
+
+grpModel   = 'General Settings'
+showHistory = input.int(0, 'History', minval = 0, maxval = 20, group = grpModel, tooltip = 'Site: 0 shows only the current model. Each number above 0 adds one more past bullish AND one more past bearish setup (valid or invalidated).')
+modelType  = input.string('Auto', 'Fractal', options = ['Custom', 'Auto', '1m-15m', '3m-30m', '5m-1H', '15m-4H', '1H-1D', '4H-1W', '30m-1D', '4H-1D', '1D-1W'], group = grpModel, tooltip = "Pairs documented on the TTrades site: 1m-15m, 3m-30m, 5m-1H, 15m-4H, 1H-1D, 4H-1W.\nAdded from your own alignment list (NOT in the site's list of six): 30m-1D (Daily-30m-3m), 4H-1D (Daily-4H-15m) and 1D-1W (Weekly-Daily-1H, swing trading - the Swing Model article does describe weekly -> daily -> hourly).\nAuto picks the pair from your chart timeframe: 1m, 3m, 5m, 15m, 1H and 4H as before, plus 30m -> 1D and 1D -> 1W (added). A 4H chart still uses 4H-1W; pick 4H-1D for Daily-4H-15m. A pair needs a chart at or below its lower timeframe (for example 3m-30m cannot show on a 30m chart). Use Custom for anything else.")
+showC2     = input.bool(true, 'C2', group = grpModel, inline = 'cs', tooltip = 'Show C2 closure formations (HTF candle sweeps the previous high/low and closes back inside).')
+showC3     = input.bool(true, 'C3', group = grpModel, inline = 'cs', tooltip = 'Show C3 closure formations (C2 swept but did not close back inside; C3 closes beyond C2).')
+showC4     = input.bool(true, 'C4', group = grpModel, inline = 'cs', tooltip = 'Show the C4 continuation phase (T-Spot box and label).')
+showC5     = input.bool(true, 'C5', group = grpModel, inline = 'cs', tooltip = "EXTENSION OF OURS, not a TTrades feature: in the material I could read the model ends at C4, and Phases of Price Part 2 gives a general rule to avoid trading the same direction after 3 days of expansion because a new phase of price can occur. When ON, a model that is still valid after C4 (C2 extreme not taken, no XC4) keeps its candle numbering: a C5 separator line and label. Numbering only - no T-Spot box, no new signals. Needs Candle Separators ON to be visible.")
+showC6     = input.bool(true, 'C6', group = grpModel, inline = 'cs', tooltip = 'Same extension for the candle after C5 (needs C5 ON). Numbering only.')
+idealOnly   = input.bool(false, 'Ideal Formations Only', group = grpModel, tooltip = "Site (Ideal Formation article): an IDEAL formation is a C2 or C3 closure that ALSO closes through the series of opposing candles that led into the swing (a protected swing on the closure candle). Labelled 'C2 ideal' / 'C3 ideal' whenever it happens. ON shows only those. Our reading of 'the series': consecutive opposing HTF candles ending at C1 (C2 closure) or at C2 (C3 closure), dojis skipped; the closure must close beyond the open of the oldest of them.")
+c4Rule     = input.string('Always', 'C4 After A C2 Model', options = ['Always', 'Only after strong C3 close'], group = grpModel, tooltip = "Always = current behaviour: a C2 model prints its C4 box and label after the C3 candle, whatever C3 did.\nOnly after strong C3 close = OUR READING of the site, not a documented rule. Continuations PDF: 'with the strong candle closure, a continuation in candle 4 is valid and will be noted with the indicator printing another T-Spot'. The Candle 4 article treats C4 as the continuation candle once a swing point forms, and nothing on the site says C4 is NOT printed after a weaker C3. 'Strong' has no numeric definition; the C2-closure article says C3 closing beyond C2's high / low in the trend direction usually leads to C4, which is the test used here. If C3 does not close that way, the model ends after C3: no C4 box or label, and protected swings and a still-pending CISD confirmation stop. A C3-closure model is not affected (it starts in C4).")
+c3Rule     = input.string('Close beyond C2 body', 'C3 Closure Rule', options = ['Close beyond C2 body', 'Close beyond C2 range'], group = grpModel, tooltip = "The site describes the C3 closure three slightly different ways, and you decided all of them are valid. All three require: C2 swept C1 but did not close back inside, and C3 holds C2's extreme.\n\nClose beyond C2 body = C3 closes beyond the body of C2 (the common core of all three descriptions).\nClose beyond C2 range = C3 closes beyond C2's high/low (the strictest description).")
+cisdMode   = input.string('Original (10-bar scan)', 'CISD Level Search', options = ['Original (10-bar scan)', 'Series (site definition)'], group = grpModel, tooltip = "Original = the heuristic this script has always used (looks back up to 10 bars for the candle run).\nSeries = site definition: the CISD level is the OPEN of the first candle of the consecutive series of opposite-coloured candles that led into the extreme (dojis skipped, looks back up to 60 bars). Can give different levels and so different CISD confirmations; it also costs more calculation on strongly trending charts.")
+c2Strict   = input.bool(false, 'Strict C2 Closure', group = grpModel, tooltip = "Site: a C2 closure sweeps the previous candle's high/low and closes BACK INSIDE the previous candle's range. Off (original script): any close back beyond the swept level counts, even a close beyond the other side of the previous candle. On: the close must be inside the previous range.")
+customLTF  = input.timeframe('5',  'Custom LTF                      ', group = grpModel, inline = 'custom', active = modelType == 'Custom')
+customHTF  = input.timeframe('60', '', group = grpModel, inline = 'custom', tooltip = 'Only active when Fractal is set to Custom', active = modelType == 'Custom')
+
+grpCalc    = 'Calculation'
+calcBars   = input.int(2000, 'Calculated Bars', minval = 0, group = grpCalc, tooltip = 'Models, early CISDs and key levels are only built on the most recent N bars. 0 = all loaded bars. Lower numbers load faster on long histories.')
+
+grpCandles     = 'HTF Candles'
+hideHtf        = input.bool(false, 'Hide?', group = grpCandles, inline = 'count', tooltip = 'Hide HTF candles preview')
+htfCandleCount = input.int(5, 'HTF Candles', minval = 1, maxval = 10, group = grpCandles, inline = 'count')
+htfSize        = input.string('Normal', 'Size', options = ['Normal', 'Large', 'Huge'], group = grpCandles, inline = 'size')
+candleOffsetIn = input.int(0, 'Offset', minval = 0, group = grpCandles, inline = 'size')
+dispTz         = input.string('Africa/Johannesburg', 'Time Stamp Timezone', options = ['America/New_York', 'Africa/Johannesburg', 'Europe/London', 'UTC'], group = grpCandles, tooltip = 'Only changes the time stamps shown under the HTF candles. Day anchors (PDH/PDL, opens) use the Key Levels timezone.')
+
+bullBody   = input.color(color.rgb(165, 214, 167), 'Body', group = grpCandles, inline = 'body')
+bearBody   = input.color(color.rgb(46, 46, 46), group = grpCandles, inline = 'body')
+borderBull = input.color(color.rgb(46, 46, 46), 'Borders', group = grpCandles, inline = 'border')
+borderBear = input.color(color.rgb(46, 46, 46), group = grpCandles, inline = 'border')
+wickBull   = input.color(color.rgb(46, 46, 46), 'Wick', group = grpCandles, inline = 'wick')
+wickBear   = input.color(color.rgb(46, 46, 46), group = grpCandles, inline = 'wick')
+
+showHtfOpen  = input.bool(false, 'HTF Open', group = grpCandles, inline = 'htfopen')
+htfOpenColor = input.color(color.new(#1a1a1a, 30), '', group = grpCandles, inline = 'htfopen')
+htfOpenStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpCandles, inline = 'htfopen')
+htfOpenWidth = input.int(1, '', minval = 1, group = grpCandles, inline = 'htfopen')
+
+showHtfTf     = input.bool(true, 'HTF Info', group = grpCandles, inline = 'htfinfo', tooltip = 'Shows the higher timeframe label and/or a countdown to the close of the live HTF candle, centered above the block of HTF candles. Not part of the TTrades indicator (his info table shows the time to close).')
+showHtfTimer  = input.bool(true, 'Countdown', group = grpCandles, inline = 'htfinfo')
+showHtfStamps = input.bool(false, 'Time Stamps', group = grpCandles, inline = 'htfinfo', tooltip = 'Shows the open time (or day name for daily+ candles) under each individual HTF candle.')
+htfInfoColor  = input.color(color.new(#1a1a1a, 0), '', group = grpCandles, inline = 'htfinfo')
+
+showVlines = input.bool(false, 'Vertical Lines', group = grpCandles, inline = 'vline', tooltip = 'A vertical line at the open of each of the last HTF candles. The Candle Separators group below is the version tied to the C1 / C2 / C3 / C4 of each model.')
+lineColor  = input.color(color.new(color.gray, 60), '', group = grpCandles, inline = 'vline')
+lineStyle  = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpCandles, inline = 'vline')
+lineWidth  = input.int(1, '', minval = 1, group = grpCandles, inline = 'vline')
+
+showLH  = input.bool(false, 'L/H Lines', group = grpCandles, inline = 'lh')
+lhColor = input.color(color.new(#1a1a1a, 30), '', group = grpCandles, inline = 'lh')
+lhStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpCandles, inline = 'lh')
+lhWidth = input.int(1, '', minval = 1, group = grpCandles, inline = 'lh')
+
+peqShow    = input.bool(false, 'Previous EQ', group = grpCandles, inline = 'peq', tooltip = 'Marks the midpoint (50%) of the previous HTF candle. Display: on the chart, on the HTF candles, or both.')
+peqDisplay = input.string('Chart', '', options = ['Chart', 'HTF Candles', 'Both'], group = grpCandles, inline = 'peq')
+peqColor   = input.color(color.new(#000000, 0), '', group = grpCandles, inline = 'peq')
+peqStyle   = input.string('Dashed', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpCandles, inline = 'peq')
+
+showHtf4H      = input.bool(false, 'Show 4H Candle', group = grpCandles, inline = 'dailyhtf', tooltip = 'Optional module. TTrades uses a separate indicator for the daily candle, so this saves an indicator slot.')
+showHtfDaily   = input.bool(false, 'Show Daily Candle', group = grpCandles, inline = 'dailyhtf')
+
+grpSep     = 'Candle Separators (C1 / C2 / C3 / C4)'
+sepShow    = input.bool(true, 'Show Separators', group = grpSep, inline = 'sep', tooltip = 'Draws a vertical line at the open of C1, C2, C3 and C4 of each displayed model, so you can see exactly where each candle starts. Lines and labels follow the model: they are removed with it.')
+sepColor   = input.color(color.orange, '', group = grpSep, inline = 'sep')
+sepStyle   = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpSep, inline = 'sep')
+sepWidth   = input.int(1, '', minval = 1, group = grpSep, inline = 'sep')
+sepLabels  = input.bool(true, 'Labels (C1, C2, C3, C4)', group = grpSep, tooltip = 'Labels sit above the candle (about 2 ATR over its high) so they do not collide with the model labels.')
+sepLblPos  = input.string('Opposite the model label', 'Label Position', options = ['Above candle', 'Opposite the model label'], group = grpSep, tooltip = "Above candle = the C1-C4 labels always sit above the candles (previous behaviour).\nOpposite the model label = for BEARISH models the C1-C4 labels sit BELOW the candles instead: the grey model label (C2 / C3) of a bearish model sits just above the swing high and was colliding with them. Bullish models already have their grey label below the low, so their orange labels stay above.")
+sepScope   = input.string('Latest model only', 'Scope', options = ['Latest model only', 'All models'], group = grpSep, tooltip = "Latest model only = separators are drawn for the newest model and replaced when the next one forms (no stacked lines or labels).\nAll models = separators stay with every displayed model; where models share candles, lines and labels can overlap.")
+
+grpVisuals = 'Model Style'
+viewMode   = input.string('Clean', 'View', options = ['Full', 'Clean'], group = grpVisuals, tooltip = "Clean = fewer overlapping marks: the grey C3 / C4 text next to the T-Spot boxes is hidden for the model that currently has the orange C1-C4 candle labels (they name the same candles; older models keep their grey text), the candle separator lines and the Candle 1 sweep line are drawn softer. Nothing is removed from the logic.\nFull = everything drawn at full strength, as before.")
+showLabels = input.bool(true, 'Labels?', group = grpVisuals, inline = 'lbl')
+labelSize  = input.string('Normal', '', group = grpVisuals, inline = 'lbl', options = ['Tiny', 'Small', 'Normal', 'Large', 'Huge'], active = showLabels)
+c2c3c4Color = input.color(color.gray, '', group = grpVisuals, inline = 'lbl', active = showLabels)
+showSweep  = input.bool(true, 'Candle 1 Sweep', group = grpVisuals, inline = 'sweep')
+sweepColor = input.color(color.new(#000000, 0), '', group = grpVisuals, inline = 'sweep')
+sweepStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'sweep')
+sweepWidth = input.int(1, '', minval = 1, group = grpVisuals, inline = 'sweep')
+sweepDisplay = input.string('Both', 'Sweep Display', options = ['Both', 'Chart', 'HTF Candles'], group = grpVisuals, inline = 'sweepd', tooltip = 'Where the Candle 1 sweep line is drawn: on the chart, on the HTF candles, or both.')
+sweepHistory = input.int(1, 'Sweep History', minval = 1, group = grpVisuals, inline = 'sweepd', tooltip = 'Number of most recent chart Candle 1 Sweep lines to keep')
+
+showEarlyCisd = input.bool(true, 'Early CISD', group = grpVisuals, inline = 'earlycisd')
+earlyCisdBullColor = input.color(color.new(color.blue, 0), '', group = grpVisuals, inline = 'earlycisd', active = showEarlyCisd)
+earlyCisdBearColor = input.color(color.new(color.red, 0), '', group = grpVisuals, inline = 'earlycisd', active = showEarlyCisd)
+earlyCisdStyle     = input.string('Dashed', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'earlycisd', active = showEarlyCisd)
+earlyCisdWidth     = input.int(1, '', minval = 1, group = grpVisuals, inline = 'earlycisd', active = showEarlyCisd)
+earlyCisdKeep      = input.int(1, 'Early CISD To Keep', minval = 1, maxval = 10, group = grpVisuals, tooltip = 'How many Early CISD lines / labels to keep per direction. Older ones are removed as new ones form (1 = only the latest).')
+
+showBullCisd  = input.bool(true, 'Bullish CISD', group = grpVisuals, inline = 'bullcisd')
+cisdBullColor = input.color(color.new(color.blue, 0), '', group = grpVisuals, inline = 'bullcisd')
+cisdBullStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'bullcisd', active = showBullCisd)
+cisdBullWidth = input.int(2, '', minval = 1, group = grpVisuals, inline = 'bullcisd', active = showBullCisd)
+
+showBearCisd  = input.bool(true, 'Bearish CISD', group = grpVisuals, inline = 'bearcisd')
+cisdBearColor = input.color(color.new(color.red, 0), '', group = grpVisuals, inline = 'bearcisd')
+cisdBearStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'bearcisd', active = showBearCisd)
+cisdBearWidth = input.int(2, '', minval = 1, group = grpVisuals, inline = 'bearcisd', active = showBearCisd)
+
+showEQ  = input.bool(true, 'Candle Equilibrium', group = grpVisuals, inline = 'eq')
+eqColor = input.color(color.new(#000000, 0), '', group = grpVisuals, inline = 'eq')
+eqStyle = input.string('Dotted', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'eq')
+eqWidth = input.int(1, '', minval = 1, group = grpVisuals, inline = 'eq')
+eqWickRule = input.bool(true, 'C2 EQ: wick only when closing against the swing', group = grpVisuals, tooltip = "Site (EQ article, Oct 2026): for the C2 candle, if it closes WITH the swing use the full range (50% of high to low); if it closes AGAINST the swing, use only the wick from the close to the extreme. C3 always uses the full range. Turn this OFF to use the full range for C2 as the original script did.")
+
+showTSpot      = input.bool(true, 'T-Spot Box', group = grpVisuals, inline = 'tspot')
+tSpotBullColor = input.color(color.new(color.rgb(165, 214, 167), 80), '', group = grpVisuals, inline = 'tspot')
+tSpotBearColor = input.color(color.new(color.gray, 80), '', group = grpVisuals, inline = 'tspot')
+tspotMode      = input.string('At closure', 'T-Spot Plots', options = ['At closure', 'After CISD'], group = grpVisuals, tooltip = "At closure = current behaviour: the T-Spot box appears when the closure forms.\nAfter CISD = site (Refining Entries article: 'once confirmed, the indicator will plot the T-Spot'): the box is held back until the lower timeframe CISD is confirmed, then drawn from its original open. If the CISD never confirms, no T-Spot is drawn.")
+showWickMid  = input.bool(true, 'Wick 50%', group = grpVisuals, inline = 'wm', tooltip = "Site (Mastering Candlestick Wicks): the indicator automatically marks 0.5 of the wick on reversal candles that meet its criteria, and the next candle should respect it. The criteria are NOT published, so ours: the swing candle of every closure (the C2 candle, for both a C2 closure and a C3 closure), from the body edge to the extreme. Drawn from the wick and extended with the model.")
+wickMidColor = input.color(color.new(color.orange, 0), '', group = grpVisuals, inline = 'wm')
+wickMidStyle = input.string('Dashed', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'wm')
+showSeriesOpen  = input.bool(true, 'Ideal: Series Open', group = grpVisuals, inline = 'so', tooltip = "Site (Ideal Formation article): after an ideal formation, mark the OPEN of the opposing candle series that created the protected swing. Drawn only for 'C2 ideal' / 'C3 ideal' models, from the oldest candle of that series, extended with the model. The article's other level, the EQ of the confirmation candle, is the dashed EQ line of the T-Spot.")
+seriesOpenColor = input.color(color.new(color.purple, 0), '', group = grpVisuals, inline = 'so')
+showTspotTest   = input.bool(true, 'T-Spot Tested Mark', group = grpVisuals, inline = 'tst', tooltip = "OUR ADDITION, not a TTrades feature. The T-Spot (site: Understanding T-Spot PDF / Refining Entries) is the zone between the new HTF candle's open and the previous candle's EQ where the HTF wick is expected to form. 'Tested' = AFTER the CISD is confirmed, price trades to the EQ edge of the box (EQ below the open: low <= EQ; EQ above the open: high >= EQ). It only records that the zone was reached; the site's entry is still the lower timeframe confirmation (protected swing / inversion) inside it. One mark for the C3 box and one for the C4 box.")
+tspotTestColor  = input.color(color.new(color.teal, 0), '', group = grpVisuals, inline = 'tst')
+
+grpIc          = 'Protected Swings'
+showIcCisd     = input.bool(true, 'Protected Swings (IC-CISD)', group = grpIc, tooltip = "After the main CISD confirms, watches for an opposite-colored candle. If price later closes back through that candle's open AND a 3-candle swing formed in between, the swing extreme is marked with a dot and the level with a line (blue = bullish, red = bearish) - a 'protected swing'. Both turn grey once price trades back through the swing.\n\nSite: protected swings inside the C2 candle only show when Early CISD is ON.")
+icCisdDotSize  = input.string('Small', 'Dot Size', options = ['Tiny', 'Small', 'Normal', 'Large', 'Huge'], group = grpIc, inline = 'icd')
+icLineWidth    = input.int(1, 'Line Width', minval = 1, group = grpIc, inline = 'icd', tooltip = 'Site: default 1, so you can tell a continuation (protected swing) from the reversal CISD line (default 2).')
+icBullColor    = input.color(color.new(color.blue, 0), 'Colors', group = grpIc, inline = 'icc')
+icBearColor    = input.color(color.new(color.red, 0), '', group = grpIc, inline = 'icc')
+icFvgCe        = input.bool(false, 'FVG: Retire At 50%', group = grpIc, tooltip = "Site (Understanding Fair Value Gaps): an FVG is respected until price CLOSES through its consequent encroachment (the 50% of the gap); after that it is invalidated. ON = a fair value gap that price already closed through no longer counts for the 'Sweep or FVG' filter. Only matters when Protected Swing Filter = Sweep or FVG.")
+icPoiFilter    = input.string('Off', 'Protected Swing Filter', options = ['Off', 'Sweep or FVG'], group = grpIc, tooltip = "Site (Protected Swings article): the retracement must sweep a short-term low/high or trade into a fair value gap, then close back through the series of candles.\nOff = original behaviour (any opposite-coloured candle after the CISD can arm a protected swing).\nSweep or FVG = only swings that did one of those. Approximation: short-term swing = 3-bar pivot formed before the retracement; FVG = three-candle gap formed before it.")
+
+grpCorr      = 'Asset Correlation (SMT / PSP)'
+smtEnable    = input.bool(false, 'Enable SMT', group = grpCorr, inline = 'smt1', tooltip = "SMT divergence between the swing candle and the candle before it. A bullish SMT: your asset swept the previous low while the correlated asset did NOT. Bearish is the mirror with highs. For an inverse pair (for example EURUSD vs DXY) the highs and lows are swapped.\n\nTurn this OFF if TradingView reports 'symbol not found' for a correlated symbol.")
+smtDisplay   = input.string('Both', '', options = ['Both', 'Chart', 'HTF Candles'], group = grpCorr, inline = 'smt1')
+smtLabels    = input.bool(true, 'SMT Labels', group = grpCorr, inline = 'smt2', tooltip = 'Names the asset that provided the SMT (the one that did not sweep).')
+smtColor     = input.color(color.new(color.aqua, 0), '', group = grpCorr, inline = 'smt2')
+pspEnable    = input.bool(false, 'Enable PSP', group = grpCorr, inline = 'psp', tooltip = "PSP = a difference in candle closure colour between correlated assets (site). Shown on the HTF candles, and a model formation paired with a PSP is labelled C2+PSP or C3+PSP.")
+pspMode      = input.string('Both', '', options = ['Both', 'C1', 'C2'], group = grpCorr, inline = 'psp', tooltip = 'Which candles are checked: Candle 1, Candle 2, or either of them.')
+smtContEnable = input.bool(true, 'Continuation / Double SMT', group = grpCorr, tooltip = "Site (SMT article): reversal SMT is between candle 1 and candle 2 (already shown). CONTINUATION SMT is between candle 2 and candle 3: one market takes out a previous high / low and the correlated market fails to. DOUBLE = both on the same model. The site does not say which direction means what or how the indicator labels them, so it is shown neutral: 'SMT-C' on the C3 candle, 'SMT-C double' when the model also has a reversal SMT. Needs Enable SMT ON.")
+corrMode     = input.string('Automatic', 'Correlated Pairs', options = ['Automatic', 'Custom'], group = grpCorr, tooltip = "Automatic uses a built-in table. From the TTrades articles: NQ <-> ES (and MNQ <-> MES), EURUSD <-> GBPUSD plus DXY as an inverse pair, XAUUSD <-> XAGUSD, GC <-> SI.\n\nAdded (assumption, NOT from the site; correlations change over time): forex pairs whose currency has a twin (EUR~GBP, AUD~NZD) use the twin pair, for example AUDUSD <-> NZDUSD, EURJPY <-> GBPJPY, EURAUD <-> GBPAUD + EURNZD. USD-quote pairs also use DXY inverse; USDJPY and USDCAD use DXY; USDCHF uses EURUSD inverse + DXY; BTC <-> ETH. EURGBP, AUDNZD, CADJPY, CHFJPY and CADCHF have no automatic pair - use Custom. The info table shows what was picked.")
+corrSym1     = input.symbol('CME_MINI:ES1!', 'Pair 1', group = grpCorr, inline = 'p1')
+corrInv1     = input.bool(false, 'Inverse', group = grpCorr, inline = 'p1')
+corrOn2      = input.bool(false, 'Second Pair', group = grpCorr, inline = 'p2')
+corrSym2     = input.symbol('TVC:DXY', '', group = grpCorr, inline = 'p2')
+corrInv2     = input.bool(true, 'Inverse', group = grpCorr, inline = 'p2')
+famIdx1      = input.string('SPX500', 'Index Family (Automatic)', group = grpCorr, inline = 'fi', tooltip = "Used by Automatic. Type the three index names exactly as your broker lists them (for example SPX500 / NAS100 / US30 on FOREX.com, or US500 / US100 / US30 on Capital.com). If the chart symbol is one of them, the other two become the correlated pairs (same broker prefix). If TradingView says 'symbol not found', the name does not exist for that broker - change it.")
+famIdx2      = input.string('NAS100', '', group = grpCorr, inline = 'fi')
+famIdx3      = input.string('US30', '', group = grpCorr, inline = 'fi')
+famMet1      = input.string('XAUUSD', 'Metals Family (Automatic)', group = grpCorr, inline = 'fm', tooltip = 'Same idea for gold and silver (for example XAUUSD / XAGUSD, or GOLD / SILVER on some brokers).')
+famMet2      = input.string('XAGUSD', '', group = grpCorr, inline = 'fm')
+
+grpStdDev   = 'Deviations'
+showStdDev  = input.bool(false, 'Enable Projections?', group = grpStdDev, inline = 'stdb', tooltip = 'Off by default, as in the TTrades indicator.')
+stdDevInput = input.string('-1,-2,-2.5, -4, -4.5', '', group = grpStdDev, inline = 'stdb', active = showStdDev)
+stdDevCalc  = input.string('Wick', 'Method', options = ['Wick', 'Body'], group = grpStdDev, inline = 'stdb', active = showStdDev)
+stdDevColor = input.color(color.new(#000000, 0), '', group = grpStdDev, inline = 'stdc', active = showStdDev)
+stdDevStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpStdDev, inline = 'stdc', active = showStdDev)
+stdDevWidth = input.int(1, '', minval = 1, group = grpStdDev, inline = 'stdc', active = showStdDev)
+
+grpFli      = 'Formation Liquidity'
+fliShow     = input.bool(false, 'Show Formation Liquidity', group = grpFli, tooltip = "Previous HTF highs (bullish model) or lows (bearish model) that are still untouched when a valid model forms - the targets.\n\nAssumption: the site describes this feature only in one sentence, so the selection rule is ours: walk back through the last N completed HTF candles and keep every high (low) that is higher (lower) than everything after it.")
+fliColor    = input.color(color.new(color.fuchsia, 0), '', group = grpFli, inline = 'fli')
+fliStyle    = input.string('Dashed', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpFli, inline = 'fli')
+fliWidth    = input.int(1, '', minval = 1, group = grpFli, inline = 'fli')
+fliLookback = input.int(10, 'Look Back (HTF candles)', minval = 2, maxval = 20, group = grpFli)
+fliMax      = input.int(3, 'Max Lines Per Model', minval = 1, maxval = 10, group = grpFli)
+
+grpTime      = 'Time Filter'
+tfEnable     = input.bool(false, 'Enable Time Filter', group = grpTime, tooltip = 'Only shows models that form inside the windows below.')
+tfApplyBelow = input.timeframe('240', 'Apply Below', group = grpTime, tooltip = 'The filter is only applied when the chart timeframe is at or below this timeframe.')
+tfTz         = input.string('America/New_York', 'Timezone', options = ['America/New_York', 'Africa/Johannesburg', 'Europe/London', 'UTC'], group = grpTime, tooltip = 'Kill zones are defined on the New York clock (site), so keep New York here. South African equivalents move by one hour when US daylight saving starts / ends (March / November).')
+tfOn1        = input.bool(true,  '', group = grpTime, inline = 'tf1')
+tfSess1      = input.session('0200-0500', 'Window 1', group = grpTime, inline = 'tf1', tooltip = 'Site (Kill Zones article, New York time): London 02:00-05:00. In South African time: 09:00-12:00 while the US is on winter time (Nov-Mar), 08:00-11:00 on US summer time.')
+tfOn2        = input.bool(true,  '', group = grpTime, inline = 'tf2')
+tfSess2      = input.session('0700-1000', 'Window 2', group = grpTime, inline = 'tf2', tooltip = 'Site: forex New York AM kill zone 07:00-10:00 (indices use 08:30-11:00). South African time: 14:00-17:00 on US winter time, 13:00-16:00 on US summer time.')
+tfOn3        = input.bool(false, '', group = grpTime, inline = 'tf3')
+tfSess3      = input.session('1000-1200', 'Window 3', group = grpTime, inline = 'tf3', tooltip = 'Site: forex London close 10:00-12:00 (indices NY PM use 13:30-16:00). South African time: 17:00-19:00 on US winter time, 16:00-18:00 on US summer time.')
+tfShade      = input.bool(false, 'Shade Windows', group = grpTime, inline = 'tfs', tooltip = 'Colours the chart background while the Time Filter windows are open (only when the filter is enabled and applied).')
+tfShadeColor = input.color(color.new(color.orange, 92), '', group = grpTime, inline = 'tfs')
+
+// ---- Key Levels inputs (optional module, off by default) ----
+grpKL        = 'Key Levels (PDH / PDL / Opens)'
+klShow       = input.bool(false, 'Show Key Levels', group = grpKL, tooltip = 'Optional module (not part of the TTrades indicator). Intraday charts only. All times use the timezone selected below.')
+klTz         = input.string('America/New_York', 'Timezone', group = grpKL, tooltip = 'Keep America/New_York to match the TTrades day anchors (6 PM New York = daily open). Changing this moves the day boundaries and the session times below.')
+klDayStart   = input.string('6 PM', 'Previous Day Starts At', options = ['Midnight', '6 PM'], group = grpKL, tooltip = "Defines what counts as a 'day' for PDH/PDL.\nMidnight = calendar day (00:00 - 23:59)\n6 PM = futures/forex session day (18:00 - 17:59)")
+klHistory    = input.int(1, 'Days To Keep', minval = 1, maxval = 20, group = grpKL, tooltip = 'How many past lines to keep per level. Older lines are frozen at the end of their day.')
+klShowLabel  = input.bool(true, 'Show Labels', group = grpKL, inline = 'kllbl')
+klShowPrice  = input.bool(true, 'Show Price', group = grpKL, inline = 'kllbl')
+klLabelSize  = input.string('Small', 'Label Size', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpKL)
+
+showPDH  = input.bool(true, 'PDH', group = grpKL, inline = 'pdh')
+pdhColor = input.color(color.new(color.red, 0), '', group = grpKL, inline = 'pdh')
+pdhStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpKL, inline = 'pdh')
+pdhWidth = input.int(1, '', minval = 1, group = grpKL, inline = 'pdh')
+
+showPDL  = input.bool(true, 'PDL', group = grpKL, inline = 'pdl')
+pdlColor = input.color(color.new(color.red, 0), '', group = grpKL, inline = 'pdl')
+pdlStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpKL, inline = 'pdl')
+pdlWidth = input.int(1, '', minval = 1, group = grpKL, inline = 'pdl')
+
+showMidOpen  = input.bool(true, 'Midnight Open', group = grpKL, inline = 'mid')
+midOpenColor = input.color(color.new(color.blue, 0), '', group = grpKL, inline = 'mid')
+midOpenStyle = input.string('Dotted', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpKL, inline = 'mid')
+midOpenWidth = input.int(1, '', minval = 1, group = grpKL, inline = 'mid')
+
+showMktOpen  = input.bool(true, '6PM Open', group = grpKL, inline = 'mkt')
+mktOpenColor = input.color(color.new(color.red, 0), '', group = grpKL, inline = 'mkt')
+mktOpenStyle = input.string('Dotted', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpKL, inline = 'mkt')
+mktOpenWidth = input.int(1, '', minval = 1, group = grpKL, inline = 'mkt')
+
+// ---- Session High/Low inputs (optional module, off by default) ----
+grpSess     = 'Sessions (High / Low)'
+sessShow    = input.bool(false, 'Show Session Highs / Lows', group = grpSess, tooltip = 'Optional module (not part of the TTrades indicator). Uses the Key Levels timezone. Intraday charts only.')
+sessHistory = input.int(1, 'Sessions To Keep', minval = 1, maxval = 10, group = grpSess, tooltip = 'How many past sessions to keep per session. 1 = only the most recent Asia and the most recent London.')
+sessStyle   = input.string('Solid', 'Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = grpSess, inline = 'sessln')
+sessWidth   = input.int(1, '', minval = 1, group = grpSess, inline = 'sessln')
+
+showSess1  = input.bool(true, '', group = grpSess, inline = 's1')
+sess1Name  = input.string('ASIA', '', group = grpSess, inline = 's1')
+sess1Time  = input.session('2000-0000', '', group = grpSess, inline = 's1', tooltip = 'Format is HHMM-HHMM in the Key Levels timezone. Sessions can cross midnight (e.g. 2000-0000). In New York time, Asia 20:00-00:00 = 02:00-06:00 SAST (03:00-07:00 in winter).')
+sess1Color = input.color(color.purple, '', group = grpSess, inline = 's1')
+
+showSess2  = input.bool(true, '', group = grpSess, inline = 's2')
+sess2Name  = input.string('LONDON', '', group = grpSess, inline = 's2')
+sess2Time  = input.session('0200-0700', '', group = grpSess, inline = 's2', tooltip = 'In New York time, London 02:00-07:00 = 08:00-13:00 SAST (09:00-14:00 in winter). The London kill zone on the TTrades site is 02:00-05:00 New York.')
+sess2Color = input.color(color.teal, '', group = grpSess, inline = 's2')
+
+grpDash = 'Table Info Settings'
+tbl_show         = input.bool(true,  'Show?',        inline = 'tbl_show', group = grpDash)
+tbl_bg_color     = input.color(color.new(#ffffff, 0), '', inline = 'tbl_show', group = grpDash)
+tbl_text_color   = input.color(color.new(#131722, 0), '', inline = 'tbl_show', group = grpDash)
+tbl_hide_border  = input.bool(false, 'Hide Border?', inline = 'tbl_show', group = grpDash)
+
+tbl_pos_vert     = input.string('Bottom', '',   options = ['Top', 'Middle', 'Bottom'], inline = 'tbl_pos', group = grpDash)
+tbl_pos_horiz    = input.string('Right', '', options = ['Left', 'Center', 'Right'], inline = 'tbl_pos', group = grpDash)
+tbl_text_size    = input.string('Small', '', options = ['Tiny', 'Small', 'Normal', 'Large'], inline = 'tbl_pos', group = grpDash)
+
+tbl_show_symbol  = input.bool(true,  'Asset?',        inline = 'tbl_rows', group = grpDash)
+tbl_show_tf      = input.bool(false, 'Chart TF?',     inline = 'tbl_rows', group = grpDash)
+tbl_show_model   = input.bool(true,  'Fractal?',      inline = 'tbl_rows', group = grpDash)
+tbl_show_time    = input.bool(true,  'Time?',         inline = 'tbl_rows', group = grpDash)
+tbl_show_bias    = input.bool(false, 'Bias?',         inline = 'tbl_rows2', group = grpDash)
+tbl_show_filter  = input.bool(false, 'Time Filter?',  inline = 'tbl_rows2', group = grpDash)
+tbl_show_smt     = input.bool(true,  'Corr?',         inline = 'tbl_rows2', group = grpDash)
+tbl_show_setup   = input.bool(true,  'Setup?',        inline = 'tbl_rows3', group = grpDash, tooltip = "Checklist for the LATEST model (either direction): type (C2 / C3, 'ideal' when it also closed through the opposing series), phase, CISD, number of live protected swings, T-Spot waiting / tested, SMT and PSP. Only facts the indicator already tracks - it is not a trade signal and it cannot see POIs, bias or wick size.")
+tbl_show_chain   = input.bool(true,  'Chain?',        inline = 'tbl_rows3', group = grpDash, tooltip = "Shows the alignment of the selected pair, bias > swing > entry, for example 'Daily > 30m > 3m'. The two lower timeframes are the pair itself; the top one is the timeframe above the pair's higher timeframe, taken from your alignment list (30m or 1H -> Daily, 15m -> 4H, Daily -> Weekly) and the Swing Model article (Weekly -> Monthly). Above 4H your list has both Daily and Weekly, so both are shown. Custom pairs show only the pair. Informational only.")
+
+grpPoi       = 'Points of Interest (HTF)'
+poiShow      = input.bool(false, 'Show POIs', group = grpPoi, tooltip = "OFF by default: it adds one extra data request, so switch it on only after the script runs fine for you. Site (Ideal Formation / Understanding Liquidity / Understanding Fair Value Gaps): a closure should form at a point of interest - a swing high/low or a fair value gap. Draws, on the timeframe below, the swing highs/lows (3-candle pivots) that price has not taken yet and the FVGs that price has not closed through the 50% of. Display only - it does not filter any model. Not part of the TTrades indicator.")
+poiTf        = input.timeframe('1D', 'POI Timeframe', group = grpPoi, tooltip = 'Site: POIs come from the higher timeframe (daily / weekly / monthly). Pick the timeframe above your fractal pair that you use for bias.')
+poiSwings    = input.bool(true, 'Swing Highs / Lows', group = grpPoi, inline = 'pw')
+poiColor     = input.color(color.new(color.gray, 0), '', group = grpPoi, inline = 'pw')
+poiFvg       = input.bool(true, 'FVGs', group = grpPoi, inline = 'pf')
+poiBullColor = input.color(color.new(color.teal, 85), '', group = grpPoi, inline = 'pf')
+poiBearColor = input.color(color.new(color.maroon, 85), '', group = grpPoi, inline = 'pf')
+poiCount     = input.int(2, 'Max Per Type', minval = 1, maxval = 10, group = grpPoi, tooltip = 'Keeps the newest N untaken swing highs, N untaken swing lows, N bullish FVGs and N bearish FVGs.')
+poiTagShow   = input.bool(true, 'Tag Closures At A POI', group = grpPoi, tooltip = "Site (Only POIs / Ideal Formation articles): a closure should form at a point of interest - FVGs, swing highs / lows, previous highs / lows - and a POI is never traded on its own. This tags the closure label '@swing' when the closure's swing candle took out a swing pivot (3-candle swing high / low, Understanding Liquidity) among the OLDER candles of the model timeframe, '@FVG' when it traded into a fair value gap of that timeframe that no later candle closed through the 50% of, and '@swing+FVG' for both. It checks the MODEL timeframe (the middle timeframe of your flow, for example the 1H of a 5m-1H pair); the daily / weekly POIs are what 'Show POIs' draws. The look-back below is NOT published by the site (assumption). Tag only: it is not a signal.")
+poiLook      = input.int(6, 'Tag Look Back (candles)', minval = 2, maxval = 20, group = grpPoi, tooltip = 'How many older model-timeframe candles are searched for a swing pivot or FVG. The site gives no number (its Relevant Swings article uses the last 3 candles for a different purpose), so this is our choice.')
+poiOnly      = input.bool(false, 'Only Closures At A POI', group = grpPoi, tooltip = "OFF by default. ON hides every C2 / C3 closure that has no '@swing' or '@FVG' tag, so only closures at a swing or FVG are modelled (the site says a closure needs a POI; the official indicator has no such setting). It changes which models appear - test it before trusting it.")
+
+//#region [CONSTANTS AND STATE]
+
+candleSpacing = htfSize == 'Normal' ? 3 : htfSize == 'Large' ? 5 : 7
+bodyW         = candleSpacing - 1
+noColor       = color.new(#000000, 100)
+cleanView     = viewMode == 'Clean'
+cisdSeries    = cisdMode == 'Series (site definition)'
+sweepClr      = cleanView ? color.new(sweepColor, 60) : sweepColor
+sepLineClr    = cleanView ? color.new(sepColor, 45) : sepColor
+sepLblOpp     = sepLblPos == 'Opposite the model label'
+icBackfillMaxBars = 300
+icGreyBars = 10   // bars a taken (grey) protected-swing dot stays visible before it is deleted
+icLookbackCap = 1990   // hard cap for series-offset loops (must stay below max_bars_back = 2000)
+persMax = 24      // completed HTF periods kept for the logic (C1..C4, Formation Liquidity, etc.)
+
+type HtfCandle
+    float o
+    float h
+    float l
+    float c
+    int   hBar
+    int   lBar
+    box   body
+    line  wickUp
+    line  wickDown
+    line  eqLine
+    int   midX
+    line  sweepLine   = na
+    bool  triggerBuy  = false
+    bool  triggerSell = false
+    int   openTime    = na
+    label timeLbl      = na
+    string tag        = ''
+    label  tagLbl     = na
+
+// One HTF period (live or completed) built from chart bars: the single source for all model logic.
+type Per
+    float o
+    float h
+    float l
+    float c
+    int   startBar
+    int   hBar
+    int   lBar
+
+type PeriodState
+    float prevHigh        = na
+    float prevLow         = na
+    int   prevHighBar     = na
+    int   prevLowBar      = na
+    float prevPrevHigh    = na
+    float prevPrevLow     = na
+    int   prevPrevHighBar = na
+    int   prevPrevLowBar  = na
+    bool  prevC2Buy       = false
+    bool  prevC2Sell      = false
+
+type StdDevData
+    array<line>  lines
+    array<label> labels
+
+// A single "protected swing": the extreme of a 3-candle swing that formed while price traced
+// back through an opposite-colored candle's open after the main CISD confirmed.
+type ICCisd
+    float level
+    int   startIndex
+    int   endIndex
+    float extremePrice
+    int   extremeIndex
+    bool  taken    = false
+    line  ln       = na
+    label dotLbl   = na
+    bool  isBull   = false
+    int   takenBar = na
+
+// One model formation. kind 2 = C2 closure (phases C3 then C4). kind 3 = C3 closure (starts in C4).
+type C2Setup
+    bool  isBull
+    float extreme
+    int   phase     = 1
+    bool  dead      = false
+    label c2Lbl
+    int   c2BarIndex    = na
+    int   kind      = 2
+    bool  vis       = true
+    box   c3Box     = na
+    line  c3Dash    = na
+    label c3Lbl     = na
+    float cisdLevel     = na
+    int   cisdIndex     = na
+    bool  cisdConfirmed = false
+    line  cisdLine      = na
+    label cisdLabel     = na
+    int   cisdEndIndex  = na
+    StdDevData stdDevData = na
+    box   c4Box     = na
+    line  c4Dash    = na
+    label c4Lbl     = na
+    float c4Top     = na
+    float c4Bottom  = na
+    bool  c4Invalid = false
+    array<ICCisd> icList = na
+    bool  icActive        = false
+    bool  icPending       = false
+    float icLevel         = na
+    int   icStartIndex    = na
+    float icExtreme       = na
+    int   icExtremeIndex  = na
+    float c3Extreme = na
+    bool  icStopped = false
+    int   pcStamp   = na
+    bool   smt      = false
+    string smtTxt   = ''
+    bool   psp      = false
+    string pspTxt   = ''
+    line   smtLine  = na
+    label  smtLbl   = na
+    bool   smtCont     = false
+    string smtContTxt  = ''
+    label  smtContLbl  = na
+    line   wickLn      = na
+    bool   ideal       = false
+    int    poiKind     = 0
+    line   serLn       = na
+    bool   tsPend      = false
+    bool   tsC4        = false
+    float  tsMid       = na
+    float  tsOpen      = na
+    int    tsLeft      = na
+    bool   tsTested    = false
+    label  tsLbl3      = na
+    label  tsLbl4      = na
+    array<line>  sepLines  = na
+    array<label> sepLbls   = na
+    array<int>   sepStarts = na
+    int          sepLive   = 0
+    bool         sepOn     = true
+    array<line>  fliLines  = na
+    array<float> fliPrices = na
+    array<bool>  fliSwept  = na
+    array<label> fliLbls   = na
+
+// holds the model whose candle separators are currently on the chart (functions cannot assign globals, objects can be mutated)
+type SepHolder
+    C2Setup owner = na
+
+type SetupRecord
+    C2Setup setup
+    int     creationBar
+
+type EarlyCisdRecord
+    line  ln
+    label lbl
+    int   barIndex
+
+// Correlated-asset results (SMT / PSP), refreshed every bar before the setups are processed.
+type CorrCtx
+    bool   smt2Bull    = false
+    bool   smt2Bear    = false
+    bool   smt3Bull    = false
+    bool   smt3Bear    = false
+    string smtTxt2Bull = ''
+    string smtTxt2Bear = ''
+    string smtTxt3Bull = ''
+    string smtTxt3Bear = ''
+    bool   psp2        = false
+    bool   psp3        = false
+    string pspTxt2     = ''
+    string pspTxt3     = ''
+    bool   eSmtBull    = false
+    bool   eSmtBear    = false
+    string eTxtBull    = ''
+    string eTxtBear    = ''
+
+var array<HtfCandle>        htfCandles           = array.new<HtfCandle>()
+var array<HtfCandle>        htfDailyCandles      = array.new<HtfCandle>()
+var array<HtfCandle>        htf4HCandles         = array.new<HtfCandle>()
+var array<Per>              pers                 = array.new<Per>()
+var array<line>             vLines               = array.new<line>()
+var array<line>             hLines               = array.new<line>()
+var array<line>             lLines               = array.new<line>()
+var array<line>             c1SweepLines         = array.new<line>()
+var array<line>             peqLines             = array.new<line>()
+var PeriodState              state                = PeriodState.new()
+var SepHolder                sepHolder            = SepHolder.new()
+var int                      periodCount          = 0
+var float                    sepOff               = 0.0
+var C2Setup                  earlyBull            = na
+var C2Setup                  earlySell            = na
+var CorrCtx                  ctx                  = CorrCtx.new()
+var C2Setup                  buySetup             = na
+var C2Setup                  sellSetup            = na
+var array<SetupRecord>       buyRecords           = array.new<SetupRecord>()
+var array<SetupRecord>       sellRecords          = array.new<SetupRecord>()
+// Persistent protected-swing dots: independent of any setup's lifespan
+var array<ICCisd>            icDots               = array.new<ICCisd>()
+var array<EarlyCisdRecord>   bullEarlyCisdRecords = array.new<EarlyCisdRecord>()
+var array<EarlyCisdRecord>   bearEarlyCisdRecords = array.new<EarlyCisdRecord>()
+var int                      htfOpenBar           = na
+var line                     htfOpenLn            = na
+var label                    htfInfoLbl           = na
+var label                    htfDailyInfoLbl      = na
+var label                    htf4HInfoLbl         = na
+
+type PoiLvl
+    float px
+    int   t
+    bool  isHigh
+    line  ln
+    label lb
+
+type PoiGap
+    float top
+    float bot
+    float ce
+    int   t
+    bool  isBull
+    box   bx
+
+var array<PoiLvl> poiLvls = array.new<PoiLvl>()
+var array<PoiGap> poiGaps = array.new<PoiGap>()
+
+//#endregion
+
+//#region [FUNCTIONS]
+
+tfLabel(string tf) =>
+    switch tf
+        '1'   => '1m'
+        '2'   => '2m'
+        '3'   => '3m'
+        '5'   => '5m'
+        '15'  => '15m'
+        '30'  => '30m'
+        '60'  => '1H'
+        '120' => '2H'
+        '180' => '3H'
+        '240' => '4H'
+        '360' => '6H'
+        '480' => '8H'
+        '720' => '12H'
+        '1D'  => '1D'
+        'D'   => '1D'
+        '2D'  => '2D'
+        '3D'  => '3D'
+        '1W'  => '1W'
+        'W'   => '1W'
+        '2W'  => '2W'
+        '3W'  => '3W'
+        '1M'  => '1M'
+        '2M'  => '2M'
+        '3M'  => '3M'
+        '6M'  => '6M'
+        '9M'  => '9M'
+        '12M' => '12M'
+        =>       tf + 'm'
+
+tfMins(string tf) =>
+    switch tf
+        '1D' => 1440
+        'D'  => 1440
+        '2D' => 2880
+        '3D' => 4320
+        '1W' => 10080
+        'W'  => 10080
+        '2W' => 20160
+        '3W' => 30240
+        '1M' => 43200
+        'M'  => 43200
+        '2M' => 86400
+        '3M' => 129600
+        '6M' => 259200
+        '9M' => 388800
+        '12M' => 518400
+        =>      int(str.tonumber(tf))
+
+// Normalises the chart timeframe string so 'D' / 'W' / 'M' and '1D' / '1W' / '1M' are treated the same.
+normTf(string tf) =>
+    switch tf
+        'D' => '1D'
+        'W' => '1W'
+        'M' => '1M'
+        =>     tf
+
+tablePosition(string vert, string horz) =>
+    switch vert + '-' + horz
+        'Top-Left'      => position.top_left
+        'Top-Center'    => position.top_center
+        'Top-Right'     => position.top_right
+        'Middle-Left'   => position.middle_left
+        'Middle-Center' => position.middle_center
+        'Middle-Right'  => position.middle_right
+        'Bottom-Left'   => position.bottom_left
+        'Bottom-Center' => position.bottom_center
+        'Bottom-Right'  => position.bottom_right
+        =>                 position.top_right
+
+lineStyleFromStr(string s) =>
+    switch s
+        'Solid'  => line.style_solid
+        'Dashed' => line.style_dashed
+        'Dotted' => line.style_dotted
+        =>          line.style_dashed
+
+textSize(string s) =>
+    switch s
+        'Tiny'   => size.tiny
+        'Small'  => size.small
+        'Normal' => size.normal
+        'Large'  => size.large
+        =>          size.huge
+
+directionalLabel(int xBar, float yPrice, string txt, bool bullish) =>
+    label.new(xBar, yPrice, text = txt, xloc = xloc.bar_index, yloc = yloc.price, style = bullish ? label.style_label_up : label.style_label_down, color = na, textcolor = c2c3c4Color, size = textSize(labelSize), text_font_family = font.family_default)
+
+eqLineColor() => showEQ ? eqColor : noColor
+
+pad2(int v) =>
+    v < 10 ? '0' + str.tostring(v) : str.tostring(v)
+
+formatRemaining(int ms, bool forceHours) =>
+    totalSec = int(math.max(ms, 0) / 1000)
+    dd = int(totalSec / 86400)
+    hh = int((totalSec % 86400) / 3600)
+    mm = int((totalSec % 3600) / 60)
+    ss = int(totalSec % 60)
+    if forceHours and dd > 0
+        str.tostring(dd) + 'D ' + pad2(hh) + ':' + pad2(mm) + ':' + pad2(ss)
+    else if forceHours
+        pad2(hh) + ':' + pad2(mm) + ':' + pad2(ss)
+    else
+        pad2(mm) + ':' + pad2(ss)
+
+drawSweepLine(int fromBar, float fromPrice, int toBar) =>
+    if showSweep and sweepDisplay != 'HTF Candles'
+        ln = line.new(fromBar, fromPrice, toBar, fromPrice, color = sweepClr, style = lineStyleFromStr(sweepStyle), width = sweepWidth)
+        c1SweepLines.push(ln)
+        while c1SweepLines.size() > sweepHistory
+            line.delete(c1SweepLines.shift())
+
+newLHLine(float price) =>
+    line.new(bar_index, price, bar_index, price, xloc.bar_index, extend.none, lhColor, lineStyleFromStr(lhStyle), lhWidth)
+
+updateLHLine(line ln, float price) =>
+    line.set_xy1(ln, line.get_x1(ln), price)
+    line.set_xy2(ln, bar_index, price)
+    line.set_color(ln, lhColor)
+    line.set_style(ln, lineStyleFromStr(lhStyle))
+
+// ---- PAIRING TABLE (single source of truth) -------------------------------------------------
+// Site pairs: 1m-15m, 3m-30m, 5m-1H, 15m-4H, 1H-1D, 4H-1W. Added from the user's own alignment list (not in the site's six): 30m -> 1D, 1D -> 1W.
+// Auto maps the chart timeframe to its HTF; '' = no mapping.
+autoHtfFor(string tf) =>
+    switch tf
+        '1'   => '15'
+        '3'   => '30'
+        '5'   => '60'
+        '15'  => '240'
+        '30'  => '1D'
+        '60'  => '1D'
+        '240' => '1W'
+        '1D'  => '1W'
+        =>       ''
+
+// Fixed pairs: option -> LTF. Keep modelLtf and modelHtf in the same order so they cannot drift apart.
+modelLtf(string m) =>
+    switch m
+        '1m-15m' => '1'
+        '3m-30m' => '3'
+        '5m-1H'  => '5'
+        '15m-4H' => '15'
+        '1H-1D'  => '60'
+        '4H-1W'  => '240'
+        '30m-1D' => '30'
+        '4H-1D'  => '240'
+        '1D-1W'  => '1D'
+        'Custom' => customLTF
+        =>          ''
+
+// Fixed pairs: option -> HTF.
+modelHtf(string m) =>
+    switch m
+        '1m-15m' => '15'
+        '3m-30m' => '30'
+        '5m-1H'  => '60'
+        '15m-4H' => '240'
+        '1H-1D'  => '1D'
+        '4H-1W'  => '1W'
+        '30m-1D' => '1D'
+        '4H-1D'  => '1D'
+        '1D-1W'  => '1W'
+        'Custom' => customHTF
+        =>          ''
+
+// Auto Bias ladder (assumption: ordered by HTF; only 5m-1H -> 15m-4H -> 1H-1D is stated on the site).
+// ladderIdx returns the ladder position of an HTF (given in minutes), or the position just below it.
+ladderIdx(int htfMin) =>
+    htfMin >= 10080 ? 5 : htfMin >= 1440 ? 4 : htfMin >= 240 ? 3 : htfMin >= 60 ? 2 : htfMin >= 30 ? 1 : htfMin >= 15 ? 0 : -1
+
+ladderLtf(int i) =>
+    switch i
+        0 => '1'
+        1 => '3'
+        2 => '5'
+        3 => '15'
+        4 => '60'
+        5 => '240'
+        =>   '15'
+
+ladderHtf(int i) =>
+    switch i
+        0 => '15'
+        1 => '30'
+        2 => '60'
+        3 => '240'
+        4 => '1D'
+        5 => '1W'
+        =>   '1D'
+// ---------------------------------------------------------------------------------------------
+
+method delete(HtfCandle c) =>
+    box.delete(c.body)
+    line.delete(c.wickUp)
+    line.delete(c.wickDown)
+    line.delete(c.eqLine)
+    line.delete(c.sweepLine)
+    if not na(c.timeLbl)
+        label.delete(c.timeLbl)
+    if not na(c.tagLbl)
+        label.delete(c.tagLbl)
+
+method update(HtfCandle c, float curH, float curL, float curC, int curBar) =>
+    if curH > c.h
+        c.h    := curH
+        c.hBar := curBar
+    if curL < c.l
+        c.l    := curL
+        c.lBar := curBar
+    c.c := curC
+    c
+
+method draw(HtfCandle c, int leftBar, string tf = "") =>
+    bool  isBull = c.c >= c.o
+    int   midX   = leftBar + int(bodyW / 2)
+    float eq     = (c.h + c.l) / 2
+    box.set_left(c.body, leftBar)
+    box.set_right(c.body, leftBar + bodyW)
+    box.set_top(c.body, math.max(c.o, c.c))
+    box.set_bottom(c.body, math.min(c.o, c.c))
+    box.set_bgcolor(c.body, isBull ? bullBody : bearBody)
+    box.set_border_color(c.body, isBull ? borderBull : borderBear)
+    line.set_x1(c.wickUp, midX)
+    line.set_x2(c.wickUp, midX)
+    line.set_y1(c.wickUp, c.h)
+    line.set_y2(c.wickUp, math.max(c.o, c.c))
+    line.set_color(c.wickUp, isBull ? wickBull : wickBear)
+    line.set_x1(c.wickDown, midX)
+    line.set_x2(c.wickDown, midX)
+    line.set_y1(c.wickDown, c.l)
+    line.set_y2(c.wickDown, math.min(c.o, c.c))
+    line.set_color(c.wickDown, isBull ? wickBull : wickBear)
+    line.set_x1(c.eqLine, midX)
+    line.set_x2(c.eqLine, midX)
+    line.set_y1(c.eqLine, eq)
+    line.set_y2(c.eqLine, eq)
+    line.set_color(c.eqLine, eqLineColor())
+    line.set_style(c.eqLine, lineStyleFromStr(eqStyle))
+    line.set_width(c.eqLine, eqWidth)
+    c.midX := midX
+
+    string timeText = ""
+    bool isMonthly = tf != "" and str.endswith(tf, "M")
+    if isMonthly
+        timeText := str.upper(str.format_time(c.openTime, "MMM", dispTz))
+    else if tf == "" or timeframe.in_seconds(tf) >= timeframe.in_seconds("1D")
+        int labelTime = c.openTime + 12 * 60 * 60 * 1000
+        timeText := str.upper(str.format_time(labelTime, "EEE", dispTz))
+    else
+        timeText := str.format_time(c.openTime, "HH:mm", dispTz)
+
+    if showHtfStamps
+        if na(c.timeLbl)
+            c.timeLbl := label.new(midX, c.l, timeText,
+                 xloc = xloc.bar_index, yloc = yloc.price,
+                 style = label.style_label_up,
+                 color = na,
+                 textcolor = htfInfoColor,
+                 size = textSize(labelSize),
+                 text_font_family = font.family_default)
+        else
+            label.set_xy(c.timeLbl, midX, c.l)
+            label.set_text(c.timeLbl, timeText)
+            label.set_textcolor(c.timeLbl, htfInfoColor)
+            label.set_size(c.timeLbl, textSize(labelSize))
+    else if not na(c.timeLbl)
+        label.delete(c.timeLbl)
+        c.timeLbl := na
+
+    // SMT / PSP tag above the candle
+    if c.tag != ''
+        if na(c.tagLbl)
+            c.tagLbl := label.new(midX, c.h, c.tag,
+                 xloc = xloc.bar_index, yloc = yloc.price,
+                 style = label.style_label_down,
+                 color = na,
+                 textcolor = smtColor,
+                 size = textSize(labelSize),
+                 text_font_family = font.family_default)
+        else
+            label.set_xy(c.tagLbl, midX, c.h)
+            label.set_text(c.tagLbl, c.tag)
+    else if not na(c.tagLbl)
+        label.delete(c.tagLbl)
+        c.tagLbl := na
+
+    c.midX := midX
+
+newHtfCandle() =>
+    HtfCandle.new(open, high, low, close, bar_index, bar_index,
+         box.new(bar_index, high, bar_index, low, border_color = borderBull, border_width = 1),
+         line.new(bar_index, high, bar_index, high, color = wickBull),
+         line.new(bar_index, low, bar_index, low, color = wickBull),
+         line.new(bar_index, high, bar_index, high, color = noColor),
+         na, openTime = time)
+
+manageExtraHTF(array<HtfCandle> candles, string tf, int maxCount) =>
+    if na(tf)
+        candles
+    else
+        bool changed = time(tf) != time(tf)[1]
+        if changed
+            candles.unshift(newHtfCandle())
+            while candles.size() > maxCount
+                candles.pop().delete()
+        else if candles.size() > 0
+            candles.set(0, candles.first().update(high, low, close, bar_index))
+        candles
+
+dirText(bool isBull) => isBull ? 'Bullish' : 'Bearish'
+
+// POI tag appended to a closure label (see 'Tag Closures At A POI')
+poiTagTxt(int k) =>
+    poiTagShow ? (k == 1 ? ' @swing' : k == 2 ? ' @FVG' : k == 3 ? ' @swing+FVG' : '') : ''
+
+// Model Candles alert: the model is "full" once the closure (C2 or C3) AND the lower timeframe CISD exist.
+modelAlert(C2Setup s) =>
+    if showAlerts and alertModel and s.vis
+        alert((s.kind == 2 ? 'Candle 2' : 'Candle 3') + ' - ' + dirText(s.isBull) + ' on ' + syminfo.ticker, alert.freq_once_per_bar)
+    // SMT alert pairs with the model formation only when Early CISD is OFF (otherwise it pairs with the Early CISD).
+    if showAlerts and alertSmt and smtEnable and not showEarlyCisd and s.smt and s.vis
+        alert('SMT Divergence - ' + dirText(s.isBull) + ' on ' + syminfo.ticker + ' (' + s.smtTxt + ')', alert.freq_once_per_bar)
+
+drawEarlyCisd(bool isBull, float level, int idx, int confirmBar) =>
+    array<EarlyCisdRecord> target = isBull ? bullEarlyCisdRecords : bearEarlyCisdRecords
+    color clr = isBull ? earlyCisdBullColor : earlyCisdBearColor
+    if showEarlyCisd
+        ln = line.new(idx, level, confirmBar + 3, level, color = clr, style = lineStyleFromStr(earlyCisdStyle), width = earlyCisdWidth)
+        label lbl = na
+        if showLabels
+            lbl := label.new(confirmBar + 3, level, isBull ? '+CISD' : '-CISD', xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = clr, size = textSize(labelSize), text_font_family = font.family_default)
+        target.push(EarlyCisdRecord.new(ln, lbl, confirmBar))
+        while target.size() > earlyCisdKeep
+            oldRec = target.shift()
+            line.delete(oldRec.ln)
+            if not na(oldRec.lbl)
+                label.delete(oldRec.lbl)
+        if showAlerts and alertEarly
+            alert('Potential Candle 2 - ' + dirText(isBull) + ' on ' + syminfo.ticker, alert.freq_once_per_bar)
+        if showAlerts and alertSmt and smtEnable
+            bool eSmt = isBull ? ctx.eSmtBull : ctx.eSmtBear
+            if eSmt
+                alert('SMT Divergence - ' + dirText(isBull) + ' on ' + syminfo.ticker + ' (' + (isBull ? ctx.eTxtBull : ctx.eTxtBear) + ')', alert.freq_once_per_bar)
+
+pruneEarlyCisd(array<EarlyCisdRecord> recs, int thresholdBar) =>
+    if not na(thresholdBar)
+        while recs.size() > 0 and recs.first().barIndex < thresholdBar
+            evicted = recs.shift()
+            line.delete(evicted.ln)
+            if not na(evicted.lbl)
+                label.delete(evicted.lbl)
+
+consumeLastEarlyCisd(array<EarlyCisdRecord> recs) =>
+    if recs.size() > 0
+        evicted = recs.pop()
+        line.delete(evicted.ln)
+        if not na(evicted.lbl)
+            label.delete(evicted.lbl)
+
+parseFloats(string src) =>
+    var out = array.new<float>()
+    array.clear(out)
+    for part in str.split(str.replace_all(src, ' ', ''), ',')
+        v = str.tonumber(part)
+        if not na(v)
+            out.push(v)
+    out
+
+// ---- CISD level scan (shared by the main engine and the Auto Bias engine) -------------------------
+// Same logic as the original script, minus the "must have swept the previous HTF extreme" condition:
+// the level is now tracked for the period's own extreme, which is what a C3-closure model needs
+// (the C3 candle holds C2's extreme, so it never sweeps anything). The sweep is still required
+// wherever a sweep matters (C2 closure, Early CISD).
+f_scanBullOrig(float l0v, float prevLvl, int prevIdx) =>
+    float lvl = prevLvl
+    int   idx = prevIdx
+    if low == l0v
+        bool dw0 = close < open
+        bool eq0 = close == open
+        bool up1 = close[1] > open[1]
+        bool eq1 = close[1] == open[1]
+        if (dw0 or eq0) and (up1 or eq1) and not (eq0 and eq1)
+            lvl := open
+            idx := bar_index
+        else
+            for i = 2 to 10
+                if low[i] < low
+                    break
+                bool upi = close[i] > open[i]
+                bool eqi = close[i] == open[i]
+                bool dwb = close[i - 1] < open[i - 1]
+                if (upi or eqi) and dwb
+                    int b = i - 1
+                    lvl := open[b]
+                    idx := bar_index - b
+                    for j = b to 0
+                        if open[j] > lvl and close[j] < open[j]
+                            lvl := open[j]
+                            idx := bar_index - j
+                    if lvl < open
+                        lvl := close > open ? high : open
+                        idx := bar_index
+                    break
+    [lvl, idx]
+
+f_scanBearOrig(float h0v, float prevLvl, int prevIdx) =>
+    float lvl = prevLvl
+    int   idx = prevIdx
+    if high == h0v
+        bool up0 = close > open
+        bool eq0 = close == open
+        bool dw1 = close[1] < open[1]
+        bool eq1 = close[1] == open[1]
+        if (up0 or eq0) and (dw1 or eq1) and not (eq0 and eq1)
+            lvl := open
+            idx := bar_index
+        else
+            for i = 2 to 10
+                if high[i] > high
+                    break
+                bool dwi = close[i] < open[i]
+                bool eqi = close[i] == open[i]
+                bool upb = close[i - 1] > open[i - 1]
+                if (dwi or eqi) and upb
+                    int b = i - 1
+                    lvl := open[b]
+                    idx := bar_index - b
+                    for j = b to 0
+                        if open[j] < lvl and close[j] > open[j]
+                            lvl := open[j]
+                            idx := bar_index - j
+                    if lvl > open
+                        lvl := close < open ? low : open
+                        idx := bar_index
+                    break
+    [lvl, idx]
+
+// Site definition of the CISD level: the OPEN of the first candle of the consecutive series of opposite-coloured candles that led
+// into the extreme (dojis are skipped). Looks back up to 60 bars from the current bar.
+f_seriesBull() =>
+    float sLvl  = na
+    int   sIdx  = na
+    bool  found = false
+    for i = 0 to 60
+        float o = open[i]
+        float c = close[i]
+        if c == o
+            continue
+        if not found
+            if c < o
+                found := true
+                sLvl  := o
+                sIdx  := bar_index - i
+        else
+            if c > o
+                break
+            sLvl := o
+            sIdx := bar_index - i
+    [sLvl, sIdx]
+
+f_seriesBear() =>
+    float sLvl  = na
+    int   sIdx  = na
+    bool  found = false
+    for i = 0 to 60
+        float o = open[i]
+        float c = close[i]
+        if c == o
+            continue
+        if not found
+            if c > o
+                found := true
+                sLvl  := o
+                sIdx  := bar_index - i
+        else
+            if c < o
+                break
+            sLvl := o
+            sIdx := bar_index - i
+    [sLvl, sIdx]
+
+f_scanBull(float l0v, float prevLvl, int prevIdx) =>
+    float lvl = prevLvl
+    int   idx = prevIdx
+    if cisdSeries
+        if low == l0v
+            [qLvl, qIdx] = f_seriesBull()
+            if not na(qLvl)
+                lvl := qLvl
+                idx := qIdx
+    else
+        [oLvl, oIdx] = f_scanBullOrig(l0v, prevLvl, prevIdx)
+        lvl := oLvl
+        idx := oIdx
+    [lvl, idx]
+
+f_scanBear(float h0v, float prevLvl, int prevIdx) =>
+    float lvl = prevLvl
+    int   idx = prevIdx
+    if cisdSeries
+        if high == h0v
+            [qLvl, qIdx] = f_seriesBear()
+            if not na(qLvl)
+                lvl := qLvl
+                idx := qIdx
+    else
+        [oLvl, oIdx] = f_scanBearOrig(h0v, prevLvl, prevIdx)
+        lvl := oLvl
+        idx := oIdx
+    [lvl, idx]
+
+// ---- Correlated assets (SMT / PSP) -----------------------------------------------------------------
+symName(string sym) =>
+    array<string> parts = str.split(sym, ':')
+    parts.get(parts.size() - 1)
+
+// 'Twin' currencies (assumption, not from the TTrades site): EUR~GBP and AUD~NZD usually move together, so a pair and its twin-leg pair are used as correlated assets.
+twinCcy(string c) =>
+    switch c
+        'EUR' => 'GBP'
+        'GBP' => 'EUR'
+        'AUD' => 'NZD'
+        'NZD' => 'AUD'
+        =>       ''
+
+// Returns [pair1, inverse1, pair2, inverse2]. '' = no pair. Automatic table is an assumption based on the
+// pairs named in the TTrades articles (ES/NQ, EURUSD/GBPUSD + DXY inverse, gold/silver).
+resolveCorr() =>
+    string t  = syminfo.ticker
+    string p  = syminfo.prefix
+    string s1 = ''
+    bool   i1 = false
+    string s2 = ''
+    bool   i2 = false
+    if corrMode == 'Custom'
+        s1 := corrSym1
+        i1 := corrInv1
+        if corrOn2
+            s2 := corrSym2
+            i2 := corrInv2
+    else
+        if t == famIdx1
+            s1 := p + ':' + famIdx2
+            s2 := p + ':' + famIdx3
+        else if t == famIdx2
+            s1 := p + ':' + famIdx1
+            s2 := p + ':' + famIdx3
+        else if t == famIdx3
+            s1 := p + ':' + famIdx1
+            s2 := p + ':' + famIdx2
+        else if t == famMet1
+            s1 := p + ':' + famMet2
+        else if t == famMet2
+            s1 := p + ':' + famMet1
+        else if str.startswith(t, 'NQ') or str.startswith(t, 'MNQ')
+            s1 := p + ':' + str.replace(t, 'NQ', 'ES')
+        else if str.startswith(t, 'ES') or str.startswith(t, 'MES')
+            s1 := p + ':' + str.replace(t, 'ES', 'NQ')
+        else if t == 'EURUSD'
+            s1 := p + ':GBPUSD'
+            s2 := 'TVC:DXY'
+            i2 := true
+        else if t == 'GBPUSD'
+            s1 := p + ':EURUSD'
+            s2 := 'TVC:DXY'
+            i2 := true
+        else if t == 'XAUUSD'
+            s1 := p + ':XAGUSD'
+        else if t == 'XAGUSD'
+            s1 := p + ':XAUUSD'
+        else if t == 'GC1!'
+            s1 := p + ':SI1!'
+        else if t == 'SI1!'
+            s1 := p + ':GC1!'
+        else if str.startswith(t, 'BTC') and syminfo.type == 'crypto'
+            s1 := p + ':' + str.replace(t, 'BTC', 'ETH')
+        else if str.startswith(t, 'ETH') and syminfo.type == 'crypto'
+            s1 := p + ':' + str.replace(t, 'ETH', 'BTC')
+        else if syminfo.type == 'forex' and str.length(t) == 6
+            // Assumption (not from the TTrades site): twin-currency pairs move together; USD-quote pairs move opposite to DXY,
+            // USD-base pairs move with DXY; USDCHF moves opposite to EURUSD.
+            string b  = str.substring(t, 0, 3)
+            string q  = str.substring(t, 3, 6)
+            string tb = twinCcy(b)
+            string tq = twinCcy(q)
+            string x1 = ''
+            string x2 = ''
+            if tb != '' and tb != q
+                x1 := tb + q
+            if tq != '' and tq != b
+                if x1 == ''
+                    x1 := b + tq
+                else
+                    x2 := b + tq
+            if x1 != ''
+                s1 := p + ':' + x1
+            if x2 != ''
+                s2 := p + ':' + x2
+            if q == 'USD' and tb != ''
+                s2 := 'TVC:DXY'
+                i2 := true
+            else if b == 'USD' and q == 'CHF'
+                s1 := p + ':EURUSD'
+                i1 := true
+                s2 := 'TVC:DXY'
+            else if b == 'USD' and (q == 'JPY' or q == 'CAD')
+                s1 := 'TVC:DXY'
+    [s1, i1, s2, i2]
+
+// Tracks one correlated asset on the same HTF periods as the chart asset. Returns the live period high/low
+// and the last three COMPLETED periods (1 = most recent). Must be called on every bar.
+f_corrTrack(float ch, float cl, float cc, float co, bool newPeriod) =>
+    var float lh = na
+    var float ll = na
+    var float lo = na
+    var float h1 = na
+    var float l1 = na
+    var float o1 = na
+    var float c1 = na
+    var float h2 = na
+    var float l2 = na
+    var float o2 = na
+    var float c2 = na
+    var float h3 = na
+    var float l3 = na
+    var float o3 = na
+    var float c3 = na
+    if newPeriod
+        h3 := h2
+        l3 := l2
+        o3 := o2
+        c3 := c2
+        h2 := h1
+        l2 := l1
+        o2 := o1
+        c2 := c1
+        h1 := lh
+        l1 := ll
+        o1 := lo
+        c1 := cc[1]
+        lh := ch
+        ll := cl
+        lo := co
+    else
+        lh := na(lh) ? ch : math.max(lh, ch)
+        ll := na(ll) ? cl : math.min(ll, cl)
+        lo := na(lo) ? co : lo
+    [lh, ll, h1, l1, o1, c1, h2, l2, o2, c2, h3, l3, o3, c3]
+
+// SMT: the swing candle (sh, sl) swept the previous candle (ph, pl) on the chart asset. Bullish SMT = the
+// correlated asset did NOT sweep the low; bearish = did NOT sweep the high. Inverse pairs swap highs and lows.
+smtBullTest(bool inv, float sh, float sl, float ph, float pl) =>
+    bool ok = not na(sh) and not na(sl) and not na(ph) and not na(pl)
+    ok and (inv ? sh <= ph : sl >= pl)
+
+smtBearTest(bool inv, float sh, float sl, float ph, float pl) =>
+    bool ok = not na(sh) and not na(sl) and not na(ph) and not na(pl)
+    ok and (inv ? sl >= pl : sh <= ph)
+
+// PSP: a difference in candle closure colour between the two assets (same colour if the pair is inverse).
+pspTest(bool inv, float po, float pc, float co, float cc) =>
+    bool ok = not na(po) and not na(pc) and not na(co) and not na(cc)
+    ok and (inv ? ((pc > po) == (cc > co)) : ((pc > po) != (cc > co)))
+
+// ---- Auto Bias engine -------------------------------------------------------------------------------
+// A compact, drawing-free copy of the model rules, run on the HIGHER fractal pair through request.security.
+// It returns +1 while a bullish model is active (closure + CISD, not invalidated, before the end of its C4
+// candle), -1 for bearish, 0 for none. Rules mirrored from the main engine:
+//   C2 closure, C3 closure (same rule), CISD confirm = close beyond the level, XC2 = wick beyond the swing,
+//   XC4 = previous close beyond the C4 box edge (open to EQ of the previous candle).
+f_bias(string htf, bool strong, bool strict2) =>
+    var array<Per> bp = array.new<Per>()
+    var int   pc = 0
+    var float bLvl = na
+    var int   bIdx = na
+    var bool  bRec = false
+    var float sLvl = na
+    var int   sIdx = na
+    var bool  sRec = false
+    var int   bPhase = 0
+    var float bExt = na
+    var float bC4 = na
+    var bool  bCisd = false
+    var float bCisdLvl = na
+    var int   bStamp = 0
+    var int   sPhase = 0
+    var float sExt = na
+    var float sC4 = na
+    var bool  sCisd = false
+    var float sCisdLvl = na
+    var int   sStamp = 0
+
+    bool chg = time(htf) != time(htf)[1]
+    if chg
+        pc += 1
+        bp.unshift(Per.new(open, high, low, close, bar_index, bar_index, bar_index))
+        while bp.size() > 6
+            bp.pop()
+    else if bp.size() > 0
+        Per lp = bp.first()
+        if high > lp.h
+            lp.h := high
+            lp.hBar := bar_index
+        if low < lp.l
+            lp.l := low
+            lp.lBar := bar_index
+        lp.c := close
+
+    float l0v = bp.size() > 0 ? bp.first().l : na
+    float h0v = bp.size() > 0 ? bp.first().h : na
+
+    int prevBIdx = bIdx
+    [nbl, nbi] = f_scanBull(l0v, bLvl, bIdx)
+    bLvl := nbl
+    bIdx := nbi
+    if not na(bIdx) and (na(prevBIdx) or bIdx != prevBIdx)
+        bRec := false
+    if not na(bLvl) and not bRec and close > bLvl
+        bRec := true
+
+    int prevSIdx = sIdx
+    [nsl, nsi] = f_scanBear(h0v, sLvl, sIdx)
+    sLvl := nsl
+    sIdx := nsi
+    if not na(sIdx) and (na(prevSIdx) or sIdx != prevSIdx)
+        sRec := false
+    if not na(sLvl) and not sRec and close < sLvl
+        sRec := true
+
+    if chg and pc >= 4
+        Per q3 = bp.get(1)   // candle that just completed
+        Per q2 = bp.get(2)
+        Per q1 = bp.get(3)
+        float mid = (q3.h + q3.l) / 2
+        bool c2b = q3.l < q2.l and q3.c > q2.l and (not strict2 or q3.c < q2.h)
+        bool c2s = q3.h > q2.h and q3.c < q2.h and (not strict2 or q3.c > q2.l)
+        bool c3b = q2.l < q1.l and q2.c <= q1.l and q3.l >= q2.l and (strong ? q3.c > q2.h : q3.c > math.max(q2.o, q2.c))
+        bool c3s = q2.h > q1.h and q2.c >= q1.h and q3.h <= q2.h and (strong ? q3.c < q2.l : q3.c < math.min(q2.o, q2.c))
+        if c2b
+            bPhase := 1
+            bExt := q3.l
+            bCisdLvl := bLvl[1]
+            bCisd := bRec[1]
+            bStamp := bar_index
+            bC4 := na
+        else if c3b
+            bPhase := 2
+            bExt := q2.l
+            bCisdLvl := bLvl[1]
+            bCisd := bRec[1]
+            bStamp := bar_index
+            bC4 := math.min(open, mid)
+        else if bPhase == 1
+            bPhase := 2
+            bC4 := math.min(open, mid)
+        else if bPhase == 2
+            bPhase := 0
+        if c2s
+            sPhase := 1
+            sExt := q3.h
+            sCisdLvl := sLvl[1]
+            sCisd := sRec[1]
+            sStamp := bar_index
+            sC4 := na
+        else if c3s
+            sPhase := 2
+            sExt := q2.h
+            sCisdLvl := sLvl[1]
+            sCisd := sRec[1]
+            sStamp := bar_index
+            sC4 := math.max(open, mid)
+        else if sPhase == 1
+            sPhase := 2
+            sC4 := math.max(open, mid)
+        else if sPhase == 2
+            sPhase := 0
+
+    if bPhase > 0
+        if low < bExt
+            bPhase := 0
+        else if bPhase == 2 and not na(bC4) and close[1] < bC4
+            bPhase := 0
+    if sPhase > 0
+        if high > sExt
+            sPhase := 0
+        else if sPhase == 2 and not na(sC4) and close[1] > sC4
+            sPhase := 0
+
+    if bPhase > 0 and not bCisd and not na(bCisdLvl) and close > bCisdLvl
+        bCisd := true
+    if sPhase > 0 and not sCisd and not na(sCisdLvl) and close < sCisdLvl
+        sCisd := true
+
+    bool bAct = bPhase > 0 and bCisd
+    bool sAct = sPhase > 0 and sCisd
+    int dir = 0
+    if bAct and sAct
+        dir := bStamp >= sStamp ? 1 : -1
+    else if bAct
+        dir := 1
+    else if sAct
+        dir := -1
+    dir
+
+// Projections: lines are drawn from the swing bar and extended with the setup in extendAndCheck().
+// For a C3-closure model (kind 3) the manipulation leg is the C3 candle's own extreme, not C2's.
+createStdDevProjections(C2Setup s, int confirmBar) =>
+    if showStdDev and s.vis
+        devs = parseFloats(stdDevInput)
+        if devs.size() > 0
+            level0 = s.cisdLevel
+            float ext = s.kind == 3 ? s.c3Extreme : s.extreme
+            level1 = ext
+            if stdDevCalc != 'Wick'
+                for j = 0 to 50
+                    if s.isBull ? low[j] == ext : high[j] == ext
+                        level1 := s.isBull ? math.min(open[j], close[j]) : math.max(open[j], close[j])
+                        break
+
+            rightBar   = s.c2BarIndex
+            priceRange = s.isBull ? level0 - level1 : level1 - level0
+            lns        = array.new<line>()
+            lbs        = array.new<label>()
+
+            for dev in devs
+                devPrice = s.isBull ? level0 - priceRange * dev : level0 + priceRange * dev
+                if not na(rightBar)
+                    lns.push(line.new(rightBar, devPrice, bar_index, devPrice, color = stdDevColor, style = lineStyleFromStr(stdDevStyle), width = stdDevWidth))
+                if showLabels
+                    lbs.push(label.new(rightBar, devPrice, str.tostring(dev), xloc = xloc.bar_index, style = label.style_label_center, color = na, textcolor = stdDevColor, size = textSize(labelSize), text_font_family = font.family_default))
+
+            s.stdDevData := StdDevData.new(lns, lbs)
+
+confirmCisd(C2Setup s, int confirmBar, bool live = true) =>
+    s.cisdConfirmed := true
+    s.cisdEndIndex  := confirmBar
+    showLine = s.isBull ? showBullCisd : showBearCisd
+    clr      = s.isBull ? cisdBullColor : cisdBearColor
+    lnStyle  = s.isBull ? cisdBullStyle : cisdBearStyle
+    lnWidth  = s.isBull ? cisdBullWidth : cisdBearWidth
+    if showLine and s.vis
+        s.cisdLine := line.new(s.cisdIndex, s.cisdLevel, confirmBar + 3, s.cisdLevel, color = clr, style = lineStyleFromStr(lnStyle), width = lnWidth)
+    createStdDevProjections(s, confirmBar)
+    // a model formation paired with a PSP is labelled C2+PSP / C3+PSP (site)
+    if s.psp and not na(s.c2Lbl)
+        label.set_text(s.c2Lbl, (s.kind == 2 ? 'C2' : 'C3') + (s.ideal ? ' ideal' : '') + poiTagTxt(s.poiKind) + '+PSP')
+    // live path: the CISD closed after the setup already existed. (When the CISD was already confirmed
+    // inside the closure candle, newSetup() sends the alert instead.)
+    if live
+        modelAlert(s)
+
+icClearPending(C2Setup s) =>
+    s.icPending      := false
+    s.icLevel        := na
+    s.icStartIndex   := na
+    s.icExtreme      := na
+    s.icExtremeIndex := na
+    s
+
+// Port of FindCISDLevel: walks back from the extreme bar through consecutive opposing candles.
+// bias: 1 = bullish candles (used for bearish setups), -1 = bearish candles (used for bullish setups)
+// Phase 1: the walk is skipped if the extreme is further back than the history buffer allows.
+icFindCisdLevel(int extremeBarIdx, int bias) =>
+    int   offset     = bar_index - extremeBarIdx
+    float cisdPrice  = na
+    int   cisdIdx    = na
+    bool  foundFirst = false
+    if offset >= 0 and offset <= icLookbackCap - 500
+        for i = offset to math.min(math.min(offset + 500, bar_index), icLookbackCap)
+            float cOpen  = open[i]
+            float cClose = close[i]
+            int   att    = cClose > cOpen ? 1 : cClose < cOpen ? -1 : 0
+            if att == 0
+                continue
+            if not foundFirst
+                if att == bias
+                    foundFirst := true
+                    cisdPrice  := cOpen
+                    cisdIdx    := bar_index - i
+            else
+                if att != bias
+                    break
+                cisdPrice := cOpen
+                cisdIdx   := bar_index - i
+    [cisdPrice, cisdIdx]
+
+// Re-anchor the IC level on the opposing run that leads into the current extreme
+icRetrace(C2Setup s) =>
+    [lvl, lvlIdx] = icFindCisdLevel(s.icExtremeIndex, s.isBull ? -1 : 1)
+    if not na(lvl)
+        s.icLevel      := lvl
+        s.icStartIndex := lvlIdx
+    s
+
+// 3-candle swing: middle bar's wick beyond (or equal to) both neighbours.
+// Returns the most extreme such swing between startIdx and endIdx.
+icFindSwingRange(C2Setup s, int startIdx, int endIdx) =>
+    float bestPx  = na
+    int   bestIdx = na
+    if not na(startIdx) and not na(endIdx) and endIdx > startIdx
+        for m = startIdx to endIdx - 1
+            if m >= 1
+                offM = bar_index - m
+                offL = bar_index - (m - 1)
+                offR = bar_index - (m + 1)
+                if offM >= 0 and offL >= 0 and offR >= 0 and offM <= icLookbackCap
+                    if s.isBull
+                        if low[offM] <= low[offL] and low[offM] <= low[offR]
+                            if na(bestPx) or low[offM] < bestPx
+                                bestPx  := low[offM]
+                                bestIdx := m
+                    else
+                        if high[offM] >= high[offL] and high[offM] >= high[offR]
+                            if na(bestPx) or high[offM] > bestPx
+                                bestPx  := high[offM]
+                                bestIdx := m
+    [bestPx, bestIdx]
+
+// Greys out any protected swing once price has wicked beyond its extreme on bar m
+icMarkTaken(C2Setup s, int m) =>
+    if not na(s) and not na(s.icList) and s.icList.size() > 0
+        int off = bar_index - m
+        if off >= 0 and off <= icLookbackCap
+            for ic in s.icList
+                if not ic.taken and not na(ic.extremePrice)
+                    bool sweep = s.isBull ? low[off] < ic.extremePrice : high[off] > ic.extremePrice
+                    if sweep
+                        ic.taken := true
+                        if not na(ic.dotLbl)
+                            label.set_textcolor(ic.dotLbl, color.gray)
+                        if not na(ic.ln)
+                            line.set_color(ic.ln, color.gray)
+    s
+
+registerIcCisd(C2Setup s, float swPx, int swIdx, int endIdx) =>
+    color clr     = s.isBull ? icBullColor : icBearColor
+    line   ln     = na
+    label  dotLbl = na
+    if s.vis
+        // site: protected swings are a line plus a dot; the line marks the level price closed back through
+        ln     := line.new(s.icStartIndex, s.icLevel, endIdx + 3, s.icLevel, color = clr, style = line.style_solid, width = icLineWidth)
+        dotLbl := label.new(swIdx, swPx, '●', xloc = xloc.bar_index, style = s.isBull ? label.style_label_up : label.style_label_down, color = na, textcolor = clr, size = textSize(icCisdDotSize), text_font_family = font.family_default)
+    ic = ICCisd.new(s.icLevel, s.icStartIndex, endIdx, swPx, swIdx, false, ln, dotLbl, s.isBull)
+    if na(s.icList)
+        s.icList := array.new<ICCisd>()
+    s.icList.push(ic)
+    // global list: survives setup eviction
+    icDots.push(ic)
+
+// Greys a dot when price wicks beyond its extreme, then deletes it icGreyBars bars later.
+icMarkTakenAll() =>
+    if icDots.size() > 0
+        for i = icDots.size() - 1 to 0
+            ic = icDots.get(i)
+            if not ic.taken and not na(ic.extremePrice)
+                bool sweep = ic.isBull ? low < ic.extremePrice : high > ic.extremePrice
+                if sweep
+                    ic.taken := true
+                    if not na(ic.dotLbl)
+                        label.set_textcolor(ic.dotLbl, color.gray)
+                    if not na(ic.ln)
+                        line.set_color(ic.ln, color.gray)
+            if ic.taken
+                // the per-setup icMarkTaken can also flag dots, so stamp the bar here
+                if na(ic.takenBar)
+                    ic.takenBar := bar_index
+                if bar_index - ic.takenBar >= icGreyBars
+                    if not na(ic.dotLbl)
+                        label.delete(ic.dotLbl)
+                    if not na(ic.ln)
+                        line.delete(ic.ln)
+                    icDots.remove(i)
+
+// ---- Optional protected-swing filter (site rule, Protected Swings article) -------------------------------
+// The retracement that forms the swing must have swept a short-term low/high OR traded into a fair value gap.
+// Approximation used here: a short-term swing = 3-bar pivot formed BEFORE the retracement started; a FVG = a
+// three-candle gap formed before the retracement started. 'Off' keeps the original behaviour (any opposite candle arms).
+icPoiOk(C2Setup s, float swPx, int swIdx, int brkBar) =>
+    bool ok = icPoiFilter == 'Off'
+    if not ok and not na(s.icStartIndex) and not na(s.cisdEndIndex) and not na(swPx)
+        int lo = math.max(s.cisdEndIndex - 20, s.icStartIndex - 60)
+        int hi = s.icStartIndex - 1
+        if hi - lo >= 4 and bar_index - lo <= icLookbackCap - 3
+            for m = lo + 1 to hi - 1
+                int offM = bar_index - m
+                if s.isBull
+                    if low[offM] <= low[offM + 1] and low[offM] <= low[offM - 1] and swPx < low[offM]
+                        ok := true
+                else
+                    if high[offM] >= high[offM + 1] and high[offM] >= high[offM - 1] and swPx > high[offM]
+                        ok := true
+            if not ok
+                for c = lo + 2 to hi
+                    int offC = bar_index - c
+                    if s.isBull
+                        if low[offC] > high[offC + 2] and swPx <= low[offC]
+                            bool alive = true
+                            if icFvgCe and brkBar > c
+                                float ce = (low[offC] + high[offC + 2]) / 2
+                                for k = c + 1 to brkBar
+                                    if close[bar_index - k] < ce
+                                        alive := false
+                                        break
+                            if alive
+                                ok := true
+                    else
+                        if high[offC] < low[offC + 2] and swPx >= high[offC]
+                            bool alive = true
+                            if icFvgCe and brkBar > c
+                                float ce = (high[offC] + low[offC + 2]) / 2
+                                for k = c + 1 to brkBar
+                                    if close[bar_index - k] > ce
+                                        alive := false
+                                        break
+                            if alive
+                                ok := true
+    ok
+
+// One step of the IC state machine for bar m (m == bar_index live, m < bar_index when replaying).
+icStep(C2Setup s, int m, bool live) =>
+    int   off   = bar_index - m
+    float o_m   = open[off]
+    float c_m   = close[off]
+    float h_m   = high[off]
+    float l_m   = low[off]
+    bool  oppBar = s.isBull ? c_m < o_m : c_m > o_m
+
+    if s.icPending
+        // New extreme: dot moves and the level re-anchors on the opposing run into it
+        bool newExt = s.isBull ? l_m < s.icExtreme : h_m > s.icExtreme
+        if newExt
+            s.icExtreme      := s.isBull ? l_m : h_m
+            s.icExtremeIndex := m
+            icRetrace(s)
+        // Body break through the current level, strictly after the extreme bar
+        if m > s.icExtremeIndex and not na(s.icLevel)
+            bool broke = s.isBull ? c_m > s.icLevel : c_m < s.icLevel
+            if broke
+                [swPx, swIdx] = icFindSwingRange(s, s.icStartIndex, m)
+                if not na(swPx) and not na(swIdx) and icPoiOk(s, swPx, swIdx, m)
+                    registerIcCisd(s, swPx, swIdx, m)
+                    icClearPending(s)
+                    if live and showAlerts and alertProt and s.vis
+                        alert('Protected Swing - ' + dirText(s.isBull) + ' on ' + syminfo.ticker, alert.freq_once_per_bar)
+                else if not newExt
+                    // Broke with no swing and no new extreme: drop it so the next opposite candle can arm a fresh IC
+                    icClearPending(s)
+    else if oppBar
+        s.icPending      := true
+        s.icLevel        := o_m
+        s.icStartIndex   := m
+        s.icExtreme      := s.isBull ? l_m : h_m
+        s.icExtremeIndex := m
+    s
+
+// Replays the same step function over bars that already happened (CISD confirmed inside C2,
+// before the setup object existed). Covers cisdEndIndex + 1 .. lastBar.
+method replayIc(C2Setup s, int lastBar) =>
+    if showIcCisd and s.cisdConfirmed and not na(s.cisdEndIndex)
+        int firstBar = math.max(s.cisdEndIndex + 1, bar_index - icBackfillMaxBars)
+        if lastBar >= firstBar
+            s.icActive := true
+            for m = firstBar to lastBar
+                icMarkTaken(s, m)
+                icStep(s, m, false)
+    s
+
+// Wick beyond the C3 extreme during C4 stops IC detection (mirrors script 2's C4 invalidation)
+icCheckC4Wick(C2Setup s) =>
+    if not s.icStopped and s.phase == 2 and not na(s.c3Extreme)
+        if s.isBull ? low < s.c3Extreme : high > s.c3Extreme
+            s.icStopped := true
+    s
+
+icHardStop(C2Setup s) =>
+    s.dead or s.phase == 0 or s.phase > 2 or s.c4Invalid or s.icStopped
+
+method updateIc(C2Setup s) =>
+    if not na(s)
+        icCheckC4Wick(s)
+        // always keep existing dots up to date, even if detection has stopped
+        icMarkTaken(s, bar_index)
+        if icHardStop(s) or not showIcCisd or not s.cisdConfirmed or na(s.cisdEndIndex)
+            s.icActive := false
+            icClearPending(s)
+        else
+            // Only ever arm / move / break on a closed candle, and only after the CISD confirm bar
+            if barstate.isconfirmed and bar_index > s.cisdEndIndex
+                s.icActive := true
+                icStep(s, bar_index, true)
+    s
+
+
+// NOTE: IC dots are intentionally NOT deleted here. They live in the global icDots list and are
+// removed only after being taken (grey) for icGreyBars bars.
+deleteSetupVisuals(C2Setup s) =>
+    if not na(s)
+        if not na(s.c2Lbl)
+            label.delete(s.c2Lbl)
+        if not na(s.cisdLine)
+            line.delete(s.cisdLine)
+        if not na(s.cisdLabel)
+            label.delete(s.cisdLabel)
+        if not na(s.c3Box)
+            box.delete(s.c3Box)
+        if not na(s.c3Dash)
+            line.delete(s.c3Dash)
+        if not na(s.c3Lbl)
+            label.delete(s.c3Lbl)
+        if not na(s.c4Box)
+            box.delete(s.c4Box)
+        if not na(s.c4Dash)
+            line.delete(s.c4Dash)
+        if not na(s.c4Lbl)
+            label.delete(s.c4Lbl)
+        if not na(s.smtLine)
+            line.delete(s.smtLine)
+        if not na(s.smtLbl)
+            label.delete(s.smtLbl)
+        if not na(s.smtContLbl)
+            label.delete(s.smtContLbl)
+        if not na(s.wickLn)
+            line.delete(s.wickLn)
+        if not na(s.serLn)
+            line.delete(s.serLn)
+        if not na(s.tsLbl3)
+            label.delete(s.tsLbl3)
+        if not na(s.tsLbl4)
+            label.delete(s.tsLbl4)
+        if not na(s.stdDevData)
+            if not na(s.stdDevData.lines)
+                for ln in s.stdDevData.lines
+                    line.delete(ln)
+            if not na(s.stdDevData.labels)
+                for lb in s.stdDevData.labels
+                    label.delete(lb)
+        if not na(s.sepLines)
+            for ln in s.sepLines
+                line.delete(ln)
+        if not na(s.sepLbls)
+            for lb in s.sepLbls
+                if not na(lb)
+                    label.delete(lb)
+        if not na(s.fliLines)
+            for ln in s.fliLines
+                line.delete(ln)
+        if not na(s.fliLbls)
+            for lb in s.fliLbls
+                if not na(lb)
+                    label.delete(lb)
+
+// History (site): 0 = current model only; every +1 keeps one more bullish AND one more bearish setup.
+registerRecord(C2Setup s) =>
+    array<SetupRecord> recs = s.isBull ? buyRecords : sellRecords
+    recs.push(SetupRecord.new(s, bar_index))
+    while recs.size() > showHistory + 1
+        evicted = recs.shift()
+        // stop the evicted setup from ever drawing again (buySetup/sellSetup may still point to it)
+        evicted.setup.dead      := true
+        evicted.setup.phase     := 0
+        evicted.setup.icStopped := true
+        evicted.setup.icActive  := false
+        deleteSetupVisuals(evicted.setup)
+    array<EarlyCisdRecord> early = s.isBull ? bullEarlyCisdRecords : bearEarlyCisdRecords
+    pruneEarlyCisd(early, recs.first().creationBar)
+
+// ---- MODEL SELECTION ---------------------------------------------------------------------------
+// validTf gates ALL model logic (C2, C3, CISD, early CISD, alerts). autoTf always holds a usable string so
+// time(autoTf) never receives an empty timeframe.
+chartTf   = normTf(timeframe.period)
+selLtf    = modelLtf(modelType)
+autoTfRaw = modelType == 'Auto' ? autoHtfFor(chartTf) : modelHtf(modelType)
+autoTf    = autoTfRaw == '' ? '1M' : autoTfRaw
+validTf   = autoTfRaw != '' and (modelType == 'Auto' or tfMins(chartTf) <= tfMins(selLtf))
+c3Strong  = c3Rule == 'Close beyond C2 range'
+
+periodChanged = validTf and time(autoTf) != time(autoTf)[1]
+
+// ---- Equilibrium of the C2 candle -------------------------------------------------------------------
+// Site (EQ article, Oct 2026): if C2 closes WITH the swing (bullish swing, up close) use the full range;
+// if it closes AGAINST the swing, use only the wick from the close to the extreme. C3 always uses the full range.
+c2EqMid(Per q, bool isBull) =>
+    bool against = isBull ? q.c < q.o : q.c > q.o
+    float res = (q.h + q.l) / 2
+    if eqWickRule and against
+        res := isBull ? (q.c + q.l) / 2 : (q.c + q.h) / 2
+    res
+
+// ---- Candle separators (C1 / C2 / C3 / C4) ----------------------------------------------------------
+sepLineNew(int x) =>
+    line.new(x, low, x, high + syminfo.mintick, extend = extend.both, color = sepLineClr, style = lineStyleFromStr(sepStyle), width = sepWidth)
+
+sepLabelNew(int xMid, float yHigh, float yLow, string txt, bool below) =>
+    label.new(xMid, below ? yLow - sepOff : yHigh + sepOff, txt, xloc = xloc.bar_index, yloc = yloc.price, style = below ? label.style_label_up : label.style_label_down, color = na, textcolor = sepColor, size = textSize(labelSize), text_font_family = font.family_default)
+
+addSepCandle(C2Setup s, string txt, int startBar, int endBar, float hi, float lo, bool live) =>
+    if sepShow and s.vis and s.sepOn
+        if na(s.sepLines)
+            s.sepLines  := array.new<line>()
+            s.sepLbls   := array.new<label>()
+            s.sepStarts := array.new<int>()
+        s.sepLines.push(sepLineNew(startBar))
+        label lb = na
+        if sepLabels
+            lb := sepLabelNew(int(math.round((startBar + endBar) / 2)), hi, lo, txt, sepLblOpp and not s.isBull)
+        s.sepLbls.push(lb)
+        s.sepStarts.push(startBar)
+        if live
+            s.sepLive := s.sepLbls.size()
+
+// The live candle's label follows the candle (centred on the candle so far, at its running high).
+updateSepLive(C2Setup s, float liveHigh, float liveLow) =>
+    if sepShow and s.sepLive > 0 and not na(s.sepLbls)
+        lb = s.sepLbls.get(s.sepLive - 1)
+        if not na(lb)
+            int st = s.sepStarts.get(s.sepLive - 1)
+            label.set_xy(lb, int(math.round((st + bar_index) / 2)), (sepLblOpp and not s.isBull) ? liveLow - sepOff : liveHigh + sepOff)
+
+// Called when the live candle completes: places its label on the finished candle and stops following.
+freezeSepLive(C2Setup s, float finalHigh, float finalLow) =>
+    if s.sepLive > 0 and not na(s.sepLbls)
+        lb = s.sepLbls.get(s.sepLive - 1)
+        if not na(lb)
+            int st = s.sepStarts.get(s.sepLive - 1)
+            label.set_xy(lb, int(math.round((st + bar_index) / 2)), (sepLblOpp and not s.isBull) ? finalLow - sepOff : finalHigh + sepOff)
+        s.sepLive := 0
+
+// ---- Formation Liquidity (assumption: untouched previous HTF highs for bullish, lows for bearish) -------
+buildFli(C2Setup s) =>
+    if fliShow and s.vis and pers.size() > 1
+        s.fliLines  := array.new<line>()
+        s.fliPrices := array.new<float>()
+        s.fliSwept  := array.new<bool>()
+        s.fliLbls   := array.new<label>()
+        float runExt = s.isBull ? pers.get(0).h : pers.get(0).l
+        int maxI = math.min(pers.size() - 1, fliLookback)
+        if maxI >= 1
+            for i = 1 to maxI
+                Per q = pers.get(i)
+                float lvl = s.isBull ? q.h : q.l
+                bool beyond = s.isBull ? lvl > runExt : lvl < runExt
+                if beyond
+                    if s.fliLines.size() < fliMax
+                        int xb = s.isBull ? q.hBar : q.lBar
+                        s.fliLines.push(line.new(xb, lvl, bar_index, lvl, color = fliColor, style = lineStyleFromStr(fliStyle), width = fliWidth))
+                        s.fliPrices.push(lvl)
+                        s.fliSwept.push(false)
+                        label lb = na
+                        if showLabels
+                            lb := label.new(bar_index, lvl, 'FL', xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = fliColor, size = textSize(labelSize), text_font_family = font.family_default)
+                        s.fliLbls.push(lb)
+                    runExt := lvl
+
+updateFli(C2Setup s) =>
+    if not na(s.fliLines)
+        if s.fliLines.size() > 0
+            for i = 0 to s.fliLines.size() - 1
+                if not s.fliSwept.get(i)
+                    float p = s.fliPrices.get(i)
+                    bool hit = s.isBull ? high >= p : low <= p
+                    line.set_x2(s.fliLines.get(i), bar_index)
+                    if hit
+                        s.fliSwept.set(i, true)
+                    else
+                        lb = s.fliLbls.get(i)
+                        if not na(lb)
+                            label.set_x(lb, bar_index)
+
+// ---- SMT chart marks + HTF candle tags -------------------------------------------------------------
+drawSmt(C2Setup s, Per c1p, Per swp) =>
+    if s.smt and s.vis and smtEnable and smtDisplay != 'HTF Candles'
+        int   c1Bar = s.isBull ? c1p.lBar : c1p.hBar
+        float c1Px  = s.isBull ? c1p.l : c1p.h
+        int   swBar = s.isBull ? swp.lBar : swp.hBar
+        float swPx  = s.isBull ? swp.l : swp.h
+        s.smtLine := line.new(c1Bar, c1Px, swBar, swPx, color = smtColor, style = line.style_dotted, width = 1)
+        if smtLabels
+            s.smtLbl := label.new(swBar, swPx, 'SMT ' + s.smtTxt, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_right, color = na, textcolor = smtColor, size = textSize(labelSize), text_font_family = font.family_default)
+
+tagCandle(int idx, string t) =>
+    if htfCandles.size() > idx
+        c = htfCandles.get(idx)
+        c.tag := c.tag == '' ? t : c.tag + ' ' + t
+
+// Continuation SMT (site, SMT article): between candle 2 and candle 3 one market takes out a previous high / low and the correlated
+// market fails to. Evaluated when C3 has just completed (pers 1 = C3, pers 2 = C2). ctx.smt2* are the completed-1-vs-completed-2
+// divergence flags of the correlated assets, so the primary's own sweep (C3 vs C2) is added here. Returns [found, high side, names].
+f_contSmt() =>
+    bool hi = smtContEnable and pers.size() > 2 and pers.get(1).h > pers.get(2).h and ctx.smt2Bear
+    bool lo = smtContEnable and pers.size() > 2 and pers.get(1).l < pers.get(2).l and ctx.smt2Bull
+    string txt = (hi ? ctx.smtTxt2Bear : '') + ((hi and lo) ? ' + ' : '') + (lo ? ctx.smtTxt2Bull : '')
+    [hi or lo, hi, txt]
+
+markContSmt(C2Setup s, bool hi, string txt) =>
+    s.smtCont    := true
+    s.smtContTxt := txt
+    if s.vis and smtDisplay != 'Chart'
+        tagCandle(1, s.smt ? 'SMT-C double' : 'SMT-C')
+    if s.vis and smtDisplay != 'HTF Candles' and smtLabels
+        Per c3 = pers.get(1)
+        s.smtContLbl := label.new(hi ? c3.hBar : c3.lBar, hi ? c3.h : c3.l, (s.smt ? 'SMT double ' : 'SMT C2-C3 ') + txt, xloc = xloc.bar_index, yloc = yloc.price, style = hi ? label.style_label_down : label.style_label_up, color = na, textcolor = smtColor, size = textSize(labelSize), text_font_family = font.family_default)
+
+// ---- Early (live) protected swings inside the C2 candle --------------------------------------------------
+// Site: protected swings inside Candle 2 show when Early C2 CISD is ON. The C2 closure is only known when the HTF
+// candle closes, so a provisional tracker starts at the Early CISD and runs the protected-swing logic LIVE.
+//  - If the C2 closure follows with the same CISD, the real model adopts the tracker (nothing is redrawn).
+//  - If the candle ends without a valid C2 closure, the tracker's dots are removed (assumption).
+newEarlyTracker(bool isBull, float lvl, int idx, int confirmBar) =>
+    s = C2Setup.new(isBull, na, 1, false, na)
+    s.cisdConfirmed := true
+    s.cisdLevel     := lvl
+    s.cisdIndex     := idx
+    s.cisdEndIndex  := confirmBar
+    s.vis           := showC2
+    s.kind          := 2
+    s.pcStamp       := periodCount
+    s.icList        := array.new<ICCisd>()
+    s.icActive      := true
+    s
+
+discardEarly(C2Setup e) =>
+    if not na(e)
+        if not na(e.icList)
+            for ic in e.icList
+                if not na(ic.dotLbl)
+                    label.delete(ic.dotLbl)
+                    ic.dotLbl := na
+                if not na(ic.ln)
+                    line.delete(ic.ln)
+                    ic.ln := na
+                ic.taken    := true
+                ic.takenBar := bar_index - icGreyBars
+
+// Removes the separators (lines + labels) of a model; used for the 'Latest model only' scope.
+deleteSeparators(C2Setup s) =>
+    if not na(s)
+        if not na(s.sepLines)
+            for ln in s.sepLines
+                line.delete(ln)
+            s.sepLines := na
+        if not na(s.sepLbls)
+            for lb in s.sepLbls
+                if not na(lb)
+                    label.delete(lb)
+            s.sepLbls := na
+        s.sepStarts := na
+        s.sepLive   := 0
+        s.sepOn     := false
+
+// ---- Setup lifecycle ----------------------------------------------------------------------------------
+// show = false skips the box / dash / label but still returns the box edges (top, bot) for the XC4 rule.
+drawPhase(bool isBull, bool isC4, bool show, float mid, float hOpen, int leftBar, bool noLbl) =>
+    top   = math.max(hOpen, mid)
+    bot   = math.min(hOpen, mid)
+    yDash = isBull ? bot : top
+    bxCol = isBull ? tSpotBullColor : tSpotBearColor
+    box   bx   = (show and showTSpot) ? box.new(leftBar, top, bar_index, bot, border_color = na, bgcolor = bxCol) : na
+    line  dash = (show and showEQ) ? line.new(leftBar, yDash, bar_index, yDash, color = eqColor, width = eqWidth, style = lineStyleFromStr(eqStyle)) : na
+    label lbl  = na
+    if show and showTSpot and showLabels and validTf and not noLbl
+        lbl := directionalLabel(leftBar + 2, isBull ? bot : top, isC4 ? 'C4' : 'C3', isBull)
+    [bx, dash, lbl, top, bot]
+
+// kind 2 = C2 closure (starts in phase 1 = the C3 candle). kind 3 = C3 closure (starts in phase 2 = the C4 candle).
+// anchorBar = bar used as the left edge of the projection lines. Called on the first bar after the closure candle.
+newSetup(int kind, bool isBull, float extreme, label c2Lbl, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, int anchorBar, bool vis, bool smt, string smtTxt, bool psp, string pspTxt, bool ideal, float serLvl, int serBar, int poiK) =>
+    s = C2Setup.new(isBull, extreme, kind == 2 ? 1 : 2, false, c2Lbl)
+    s.kind       := kind
+    s.vis        := vis
+    s.c2BarIndex := anchorBar
+    s.smt        := smt
+    s.smtTxt     := smtTxt
+    s.psp        := psp
+    s.pspTxt     := pspTxt
+    s.ideal      := ideal
+    s.poiKind    := poiK
+    Per pC = pers.get(1)
+    if kind == 2
+        float mid2 = c2EqMid(pC, isBull)
+        bool drawNow2 = tspotMode == 'At closure' or cisdAlreadyConfirmed
+        [bx, dash, lbl, _, _] = drawPhase(isBull, false, vis and drawNow2, mid2, open, bar_index, cleanView and sepShow and sepLabels)
+        s.c3Box  := bx
+        s.c3Dash := dash
+        s.c3Lbl  := lbl
+        s.tsMid  := mid2
+        s.tsOpen := open
+        if vis and not drawNow2
+            s.tsPend := true
+            s.tsC4   := false
+            s.tsMid  := mid2
+            s.tsOpen := open
+            s.tsLeft := bar_index
+    else
+        float mid3 = (pC.h + pC.l) / 2
+        bool drawNow3 = tspotMode == 'At closure' or cisdAlreadyConfirmed
+        [bx, dash, lbl, top, bot] = drawPhase(isBull, true, showC4 and drawNow3, mid3, open, bar_index, cleanView and sepShow and sepLabels)
+        s.c4Box     := bx
+        s.c4Dash    := dash
+        s.c4Lbl     := lbl
+        s.c4Top     := top
+        s.c4Bottom  := bot
+        s.c3Extreme := isBull ? pC.l : pC.h
+        s.tsMid     := mid3
+        s.tsOpen    := open
+        if showC4 and not drawNow3
+            s.tsPend := true
+            s.tsC4   := true
+            s.tsMid  := mid3
+            s.tsOpen := open
+            s.tsLeft := bar_index
+    s.cisdLevel := cisdLevel
+    s.cisdIndex := cisdIndex
+
+    // Wick 50% (site, Mastering Candlestick Wicks): criteria not published -> the swing candle (C2) of every closure
+    if showWickMid and vis
+        Per wc = kind == 2 ? pers.get(1) : pers.get(2)
+        float wBase = isBull ? math.min(wc.o, wc.c) : math.max(wc.o, wc.c)
+        float wExt  = isBull ? wc.l : wc.h
+        if math.abs(wBase - wExt) > 0
+            float wMid = (wBase + wExt) / 2
+            s.wickLn := line.new(isBull ? wc.lBar : wc.hBar, wMid, bar_index, wMid, color = wickMidColor, style = lineStyleFromStr(wickMidStyle), width = 1)
+    // site (Ideal Formation): the open of the opposing candle series that created the protected swing
+    if ideal and showSeriesOpen and vis and not na(serLvl) and not na(serBar)
+        s.serLn := line.new(serBar, serLvl, bar_index, serLvl, color = seriesOpenColor, style = line.style_dashed, width = 1)
+
+    // 'Latest model only': remove the previous model's separators before drawing the new ones
+    if sepShow and vis and sepScope == 'Latest model only'
+        if not na(sepHolder.owner)
+            deleteSeparators(sepHolder.owner)
+    // Candle separators: kind 2 = C1, C2, C3(live); kind 3 = C1, C2, C3, C4(live)
+    if kind == 2
+        Per k2 = pers.get(1)
+        Per k1 = pers.get(2)
+        addSepCandle(s, 'C1', k1.startBar, k2.startBar, k1.h, k1.l, false)
+        addSepCandle(s, 'C2', k2.startBar, bar_index, k2.h, k2.l, false)
+        addSepCandle(s, 'C3', bar_index, bar_index, pers.get(0).h, pers.get(0).l, true)
+        drawSmt(s, k1, k2)
+        if s.smt and smtEnable and smtDisplay != 'Chart'
+            tagCandle(1, 'SMT')
+        if s.psp
+            if str.contains(s.pspTxt, 'C2')
+                tagCandle(1, 'PSP')
+            if str.contains(s.pspTxt, 'C1')
+                tagCandle(2, 'PSP')
+    else
+        Per k3 = pers.get(1)
+        Per k2 = pers.get(2)
+        Per k1 = pers.get(3)
+        addSepCandle(s, 'C1', k1.startBar, k2.startBar, k1.h, k1.l, false)
+        addSepCandle(s, 'C2', k2.startBar, k3.startBar, k2.h, k2.l, false)
+        addSepCandle(s, 'C3', k3.startBar, bar_index, k3.h, k3.l, false)
+        addSepCandle(s, 'C4', bar_index, bar_index, pers.get(0).h, pers.get(0).l, true)
+        drawSmt(s, k1, k2)
+        if s.smt and smtEnable and smtDisplay != 'Chart'
+            tagCandle(2, 'SMT')
+        if s.psp
+            if str.contains(s.pspTxt, 'C2')
+                tagCandle(2, 'PSP')
+            if str.contains(s.pspTxt, 'C1')
+                tagCandle(3, 'PSP')
+        [cOk3, cHi3, cTxt3] = f_contSmt()
+        if cOk3
+            markContSmt(s, cHi3, cTxt3)
+
+    if sepShow and vis
+        sepHolder.owner := s
+
+    buildFli(s)
+
+    if cisdAlreadyConfirmed and not na(cisdLevel) and not na(cisdIndex) and not na(cisdConfirmBar)
+        confirmCisd(s, cisdConfirmBar, false)
+        // site: protected swings inside the closure candle only show when Early CISD is ON
+        if showEarlyCisd
+            C2Setup e = isBull ? earlyBull : earlySell
+            bool adopt = kind == 2 and not na(e) and not e.dead and e.pcStamp == periodCount - 1 and e.cisdIndex == cisdIndex and e.cisdLevel == cisdLevel
+            if adopt
+                // the protected swings already drawn live inside the C2 candle belong to this model now
+                s.icList         := e.icList
+                s.icPending      := e.icPending
+                s.icLevel        := e.icLevel
+                s.icStartIndex   := e.icStartIndex
+                s.icExtreme      := e.icExtreme
+                s.icExtremeIndex := e.icExtremeIndex
+                s.icActive       := true
+                e.dead           := true
+            else
+                s.replayIc(bar_index - 1)
+        modelAlert(s)
+    registerRecord(s)
+    s
+
+method advanceToC4(C2Setup s) =>
+    Per pC = pers.get(1)   // the C3 candle that just completed
+    Per p2 = pers.get(2)   // the C2 candle
+    s.c3Extreme := s.isBull ? pC.l : pC.h
+    if not na(s.c3Box)
+        box.set_right(s.c3Box, bar_index)
+    if not na(s.c3Dash)
+        line.set_x2(s.c3Dash, bar_index)
+    // continuation SMT (C2 -> C3) is known now that C3 is complete
+    [cOk, cHi, cTxt] = f_contSmt()
+    if cOk
+        markContSmt(s, cHi, cTxt)
+    // site (Continuations PDF / Candle 4 article): C4 follows a STRONG C3 closure; our reading = C3 closes beyond C2's high / low
+    bool strongC3 = s.isBull ? pC.c > p2.h : pC.c < p2.l
+    if c4Rule == 'Only after strong C3 close' and not strongC3
+        freezeSepLive(s, pC.h, pC.l)
+        s.phase := 0
+    else
+        float mid = (pC.h + pC.l) / 2
+        bool drawNow = tspotMode == 'At closure' or s.cisdConfirmed
+        s.tsPend := false
+        [bx, dash, lbl, top, bot] = drawPhase(s.isBull, true, showC4 and drawNow, mid, open, bar_index, cleanView and sepShow and sepLabels and s.sepOn)
+        s.c4Box     := bx
+        s.c4Dash    := dash
+        s.c4Lbl     := lbl
+        s.c4Top     := top
+        s.c4Bottom  := bot
+        s.phase     := 2
+        s.c4Invalid := false
+        s.tsMid     := mid
+        s.tsOpen    := open
+        s.tsTested  := false
+        if showC4 and not drawNow
+            s.tsPend := true
+            s.tsC4   := true
+            s.tsMid  := mid
+            s.tsOpen := open
+            s.tsLeft := bar_index
+        freezeSepLive(s, pC.h, pC.l)
+        addSepCandle(s, 'C4', bar_index, bar_index, pers.get(0).h, pers.get(0).l, true)
+        // assumption: 'Candle 4' alert = a confirmed C2 model reaching its C4 candle
+        if s.cisdConfirmed and s.vis and showAlerts and alertModel
+            alert('Candle 4 - ' + dirText(s.isBull) + ' on ' + syminfo.ticker, alert.freq_once_per_bar)
+    s
+
+method finish(C2Setup s) =>
+    // phase 2 (C4) ends: freeze the C4 box. Phases 3 (C5) and 4 (C6) are numbering only (extension, not a site feature).
+    if s.phase == 2
+        if not na(s.c4Box)
+            box.set_right(s.c4Box, bar_index)
+        if not na(s.c4Dash)
+            line.set_x2(s.c4Dash, bar_index)
+    freezeSepLive(s, pers.get(1).h, pers.get(1).l)
+    int nextPhase = 0
+    if s.phase == 2 and showC5 and not s.c4Invalid
+        nextPhase := 3
+    else if s.phase == 3 and showC5 and showC6
+        nextPhase := 4
+    if nextPhase == 3
+        addSepCandle(s, 'C5', bar_index, bar_index, pers.get(0).h, pers.get(0).l, true)
+    else if nextPhase == 4
+        addSepCandle(s, 'C6', bar_index, bar_index, pers.get(0).h, pers.get(0).l, true)
+    s.phase := nextPhase
+    s
+
+method deleteStdDev(C2Setup s) =>
+    if not na(s.stdDevData)
+        if not na(s.stdDevData.lines)
+            for ln in s.stdDevData.lines
+                line.delete(ln)
+        if not na(s.stdDevData.labels)
+            for lb in s.stdDevData.labels
+                label.delete(lb)
+        s.stdDevData := na
+    s
+
+method extendAndCheck(C2Setup s) =>
+    if not na(s) and not s.dead and s.phase != 0
+        box  extBox  = s.phase == 1 ? s.c3Box : s.phase == 2 ? s.c4Box : na
+        line extDash = s.phase == 1 ? s.c3Dash : s.phase == 2 ? s.c4Dash : na
+        if not na(extBox)
+            box.set_right(extBox, bar_index)
+        if not na(extDash)
+            line.set_x2(extDash, bar_index)
+        if not na(s.wickLn)
+            line.set_x2(s.wickLn, bar_index)
+        if not na(s.serLn)
+            line.set_x2(s.serLn, bar_index)
+
+        // projection lines follow the live setup and freeze when it finishes
+        if not na(s.stdDevData)
+            if not na(s.stdDevData.lines)
+                for ln in s.stdDevData.lines
+                    line.set_x2(ln, bar_index)
+
+        updateFli(s)
+        updateSepLive(s, pers.first().h, pers.first().l)
+
+        // T-Spot tested (our addition): after the CISD is confirmed, price reaches the EQ edge of the box
+        if (showTspotTest or alertTspot) and (s.phase == 1 or s.phase == 2) and s.cisdConfirmed and not s.tsTested and not na(s.tsMid) and not na(s.tsOpen) and s.tsMid != s.tsOpen
+            bool reached = s.tsMid < s.tsOpen ? low <= s.tsMid : high >= s.tsMid
+            if reached
+                s.tsTested := true
+                if showTspotTest and s.vis and showLabels
+                    label tl = label.new(bar_index, s.tsMid, 'T-Spot tested', xloc = xloc.bar_index, style = s.tsMid < s.tsOpen ? label.style_label_up : label.style_label_down, color = na, textcolor = tspotTestColor, size = size.small, text_font_family = font.family_default)
+                    if s.phase == 1
+                        s.tsLbl3 := tl
+                    else
+                        s.tsLbl4 := tl
+                if showAlerts and alertTspot and s.vis
+                    alert('T-Spot tested - ' + dirText(s.isBull) + ' ' + (s.phase == 1 ? 'C3' : 'C4') + ' on ' + syminfo.ticker, alert.freq_once_per_bar)
+
+        c2Breach = s.isBull ? low < s.extreme : high > s.extreme
+        if c2Breach and s.phase >= 3
+            // the model already completed C4: a later break only ends the C5 / C6 numbering, it does not rewrite the finished model
+            freezeSepLive(s, pers.first().h, pers.first().l)
+            s.phase := 0
+        else if c2Breach
+            if not na(s.c2Lbl)
+                label.set_text(s.c2Lbl, 'XC2')
+                label.set_textcolor(s.c2Lbl, s.phase >= 2 ? color.orange : color.red)
+            if not na(s.c3Box)
+                box.delete(s.c3Box)
+                s.c3Box := na
+            if not na(s.c3Dash)
+                line.delete(s.c3Dash)
+                s.c3Dash := na
+            if not na(s.c3Lbl)
+                label.delete(s.c3Lbl)
+                s.c3Lbl := na
+            if not na(s.c4Box)
+                box.delete(s.c4Box)
+                s.c4Box := na
+            if not na(s.c4Dash)
+                line.delete(s.c4Dash)
+                s.c4Dash := na
+            if not na(s.c4Lbl)
+                label.delete(s.c4Lbl)
+                s.c4Lbl := na
+            if not na(s.wickLn)
+                line.delete(s.wickLn)
+                s.wickLn := na
+            if not na(s.serLn)
+                line.delete(s.serLn)
+                s.serLn := na
+            s.deleteStdDev()
+            s.dead  := true
+            s.phase := 0
+    s
+
+method checkC4Invalid(C2Setup s) =>
+    if not na(s) and not s.dead and s.phase == 2 and not s.c4Invalid
+        invalid = s.isBull ? close[1] < s.c4Bottom : close[1] > s.c4Top
+        if invalid
+            s.c4Invalid := true
+            if not na(s.c4Lbl)
+                label.set_text(s.c4Lbl, 'XC4')
+                label.set_textcolor(s.c4Lbl, color.red)
+            if not na(s.c4Dash)
+                line.set_color(s.c4Dash, color.red)
+            if not na(s.c4Box)
+                box.delete(s.c4Box)
+                s.c4Box := na
+    s
+
+// 'After CISD' T-Spot (site, Refining Entries article): the box that was held back is drawn from its stored open / EQ once the CISD is confirmed.
+method drawPendingTSpot(C2Setup s) =>
+    if not na(s) and s.tsPend
+        s.tsPend := false
+        [tbx, tdash, tlbl, _, _] = drawPhase(s.isBull, s.tsC4, true, s.tsMid, s.tsOpen, s.tsLeft, cleanView and sepShow and sepLabels and s.sepOn)
+        if s.tsC4
+            s.c4Box  := tbx
+            s.c4Dash := tdash
+            s.c4Lbl  := tlbl
+        else
+            s.c3Box  := tbx
+            s.c3Dash := tdash
+            s.c3Lbl  := tlbl
+    s
+
+// A CISD is a CLOSE beyond the level, so it is only evaluated on a confirmed bar.
+method checkCisdConfirm(C2Setup s) =>
+    if not na(s) and not s.dead and not s.cisdConfirmed and s.phase != 0 and s.phase < 3 and not na(s.cisdLevel) and not na(s.cisdIndex) and barstate.isconfirmed
+        confirmed = s.isBull ? close > s.cisdLevel : close < s.cisdLevel
+        if confirmed
+            confirmCisd(s, bar_index)
+            s.drawPendingTSpot()
+    s
+
+// POI at the closure (site, Only POIs / Ideal Formation: a closure should form at a swing high / low or an FVG). Checks the MODEL timeframe's
+// completed candles: sIdx = index in pers of the swing candle (1 for a C2 closure, 2 for a C3 closure); the swept candle is sIdx + 1.
+// swing = the swing candle took out a 3-candle pivot low (high) among the older candles; fvg = it traded into a fair value gap that no later
+// candle closed through the 50% of. The look-back (poiLook) is NOT published: assumption. Returns 0 none, 1 swing, 2 FVG, 3 both.
+f_poiKind(bool isBull, int sIdx) =>
+    int res = 0
+    int c1  = sIdx + 1
+    int lst = math.min(pers.size() - 1, c1 + poiLook)
+    if poiTagShow and c1 + 2 <= lst
+        Per  sp    = pers.get(sIdx)
+        bool swept = false
+        for j = c1 + 1 to lst - 1
+            Per pm = pers.get(j)
+            Per pn = pers.get(j - 1)
+            Per po = pers.get(j + 1)
+            if isBull
+                if pm.l < pn.l and pm.l < po.l and sp.l <= pm.l
+                    swept := true
+            else
+                if pm.h > pn.h and pm.h > po.h and sp.h >= pm.h
+                    swept := true
+        bool entered = false
+        for k = c1 to lst - 2
+            Per pc = pers.get(k)
+            Per pa = pers.get(k + 2)
+            if isBull
+                if pc.l > pa.h and sp.l <= pc.l
+                    float ceB   = (pc.l + pa.h) / 2
+                    bool  aliveB = true
+                    if k - 1 >= sIdx + 1
+                        for m = sIdx + 1 to k - 1
+                            if pers.get(m).c < ceB
+                                aliveB := false
+                    if aliveB
+                        entered := true
+            else
+                if pc.h < pa.l and sp.h >= pc.h
+                    float ceS   = (pc.h + pa.l) / 2
+                    bool  aliveS = true
+                    if k - 1 >= sIdx + 1
+                        for m = sIdx + 1 to k - 1
+                            if pers.get(m).c > ceS
+                                aliveS := false
+                    if aliveS
+                        entered := true
+        res := (swept ? 1 : 0) + (entered ? 2 : 0)
+    res
+
+// Ideal formation (site, Ideal Formation article): the closure candle ALSO closes through the series of opposing candles that led into
+// the swing point. Series = consecutive opposing HTF candles starting at index 2 (C1 for a C2 closure, C2 for a C3 closure), going back
+// in time, dojis skipped; the level is the open of the oldest candle of the series (same rule as the CISD level). Returns [ideal, level, start bar].
+f_ideal(bool isBull, Per cl) =>
+    bool  ok    = false
+    float lvl   = na
+    int   sb    = na
+    bool  found = false
+    int   n     = pers.size()
+    if n > 3
+        for i = 2 to n - 1
+            Per q = pers.get(i)
+            if q.c == q.o
+                continue
+            bool opp = isBull ? q.c < q.o : q.c > q.o
+            if opp
+                found := true
+                lvl   := q.o
+                sb    := q.startBar
+            else
+                break
+        if found
+            ok := isBull ? cl.c > lvl : cl.c < lvl
+    [ok, lvl, sb]
+
+// C2 closure: c2p = the C2 candle (just completed), c1p = the candle it swept.
+processC2(bool trigger, bool allow, bool isBull, Per c2p, Per c1p, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, C2Setup existing) =>
+    C2Setup result = existing
+    [idealOk, serLvl, serBar] = f_ideal(isBull, c2p)
+    int poiK = 0
+    if trigger
+        poiK := f_poiKind(isBull, 1)
+    if trigger and allow and (not idealOnly or idealOk) and (not poiOnly or poiK > 0)
+        bool   vis   = showC2
+        float  ex    = isBull ? c2p.l : c2p.h
+        int    exBar = isBull ? c2p.lBar : c2p.hBar
+        float  c1px  = isBull ? c1p.l : c1p.h
+        int    c1bar = isBull ? c1p.lBar : c1p.hBar
+        label  lbl   = (validTf and showLabels and vis) ? directionalLabel(exBar, ex, 'C2' + (idealOk ? ' ideal' : '') + poiTagTxt(poiK), isBull) : na
+        if vis
+            drawSweepLine(c1bar, c1px, bar_index)
+        bool   smtF = isBull ? ctx.smt2Bull : ctx.smt2Bear
+        string smtT = isBull ? ctx.smtTxt2Bull : ctx.smtTxt2Bear
+        result := newSetup(2, isBull, ex, lbl, cisdLevel, cisdIndex, cisdAlreadyConfirmed, cisdConfirmBar, exBar, vis, smtF, smtT, ctx.psp2, ctx.pspTxt2, idealOk, serLvl, serBar, poiK)
+    else if periodChanged and not na(existing) and not existing.dead
+        result := existing.phase == 1 ? existing.advanceToC4() : existing.phase >= 2 ? existing.finish() : existing
+    result
+
+// C3 closure: c3p = the C3 candle (just completed), c2p = the swing candle, c1p = the candle C2 swept.
+// The model starts in the C4 candle. The swing extreme (XC2 rule) stays C2's; the label sits on C3.
+processC3(bool trigger, bool allow, bool isBull, Per c3p, Per c2p, Per c1p, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, C2Setup existing) =>
+    C2Setup result = existing
+    [idealOk, serLvl, serBar] = f_ideal(isBull, c3p)
+    int poiK = 0
+    if trigger
+        poiK := f_poiKind(isBull, 2)
+    if trigger and allow and (not idealOnly or idealOk) and (not poiOnly or poiK > 0)
+        bool   vis   = showC3
+        float  ex2   = isBull ? c2p.l : c2p.h
+        float  ex3   = isBull ? c3p.l : c3p.h
+        int    exBar3 = isBull ? c3p.lBar : c3p.hBar
+        float  c1px  = isBull ? c1p.l : c1p.h
+        int    c1bar = isBull ? c1p.lBar : c1p.hBar
+        label  lbl   = (validTf and showLabels and vis) ? directionalLabel(exBar3, ex3, 'C3' + (idealOk ? ' ideal' : '') + poiTagTxt(poiK), isBull) : na
+        if vis
+            drawSweepLine(c1bar, c1px, bar_index)
+        bool   smtF = isBull ? ctx.smt3Bull : ctx.smt3Bear
+        string smtT = isBull ? ctx.smtTxt3Bull : ctx.smtTxt3Bear
+        result := newSetup(3, isBull, ex2, lbl, cisdLevel, cisdIndex, cisdAlreadyConfirmed, cisdConfirmBar, exBar3, vis, smtF, smtT, ctx.psp3, ctx.pspTxt3, idealOk, serLvl, serBar, poiK)
+    result
+
+markTrigger(bool trigger, bool allow, int idx, bool isBuy) =>
+    if trigger and allow and htfCandles.size() > idx
+        c = htfCandles.get(idx)
+        if isBuy
+            c.triggerBuy := true
+        else
+            c.triggerSell := true
+
+//#endregion
+
+//#region [LOGIC]
+
+// joins the names of the correlated assets that provided an SMT
+joinNames(bool f1, string n1, bool f2, string n2) =>
+    (f1 ? n1 : '') + ((f1 and f2) ? ' + ' : '') + (f2 ? n2 : '')
+
+var float o0 = open
+var float h0 = high
+var float l0 = low
+var float o1 = open
+var float h1 = high
+var float l1 = low
+// Counts HTF period changes seen so far. The C2 / Early CISD tests need a COMPLETE previous HTF candle,
+// which is only guaranteed once at least two period changes have happened in the loaded history
+// (C3 closures need four: C1, C2 and C3 must all be complete).
+
+if periodChanged
+    periodCount += 1
+    o1 := o0[1]
+    h1 := h0[1]
+    l1 := l0[1]
+    o0 := open
+    h0 := high
+    l0 := low
+    pers.unshift(Per.new(open, high, low, close, bar_index, bar_index, bar_index))
+    while pers.size() > persMax
+        pers.pop()
+else if pers.size() > 0
+    Per lp = pers.first()
+    if high > lp.h
+        lp.h    := high
+        lp.hBar := bar_index
+    if low < lp.l
+        lp.l    := low
+        lp.lBar := bar_index
+    lp.c := close
+
+sepOff := nz(ta.atr(14)) * 2
+
+if high >= h0
+    h0 := high
+if low <= l0
+    l0 := low
+
+// C2 closure from the chart-built HTF period (single data source).
+// Bullish C2: the HTF candle swept the previous HTF low and closed back above it.
+// Bearish C2: the HTF candle swept the previous HTF high and closed back below it.
+c2Buy  = validTf and periodCount >= 2 and l0 < l1 and close > l1 and (not c2Strict or close < h1)
+c2Sell = validTf and periodCount >= 2 and h0 > h1 and close < h1 and (not c2Strict or close > l1)
+
+// ---- gating: calculated bars, time filter, bias ------------------------------------------------------
+bool inCalc   = calcBars == 0 or last_bar_index - bar_index < calcBars
+bool tfActive = tfEnable and timeframe.in_seconds() <= timeframe.in_seconds(tfApplyBelow)
+bool tfWin1   = tfOn1 and not na(time(timeframe.period, tfSess1, tfTz))
+bool tfWin2   = tfOn2 and not na(time(timeframe.period, tfSess2, tfTz))
+bool tfWin3   = tfOn3 and not na(time(timeframe.period, tfSess3, tfTz))
+bool timeOk   = not tfActive or tfWin1 or tfWin2 or tfWin3
+bgcolor(tfShade and tfActive and (tfWin1 or tfWin2 or tfWin3) ? tfShadeColor : na)
+
+// Auto Bias: run the model rules on the higher fractal pair and read its direction (non-repainting: last closed bar).
+int biasStep = biasMode == 'Auto Bias 1' ? 1 : biasMode == 'Auto Bias 2' ? 2 : 0
+int biasIdx  = ladderIdx(tfMins(autoTf)) + biasStep
+bool biasOk  = biasStep > 0 and validTf and biasIdx >= 0 and biasIdx <= 5
+string biasLtfStr = ladderLtf(biasOk ? biasIdx : 0)
+string biasHtfStr = ladderHtf(biasOk ? biasIdx : 0)
+var int biasDir = 0
+if biasOk
+    biasDir := request.security(syminfo.tickerid, biasLtfStr, f_bias(biasHtfStr, c3Strong, c2Strict)[1], lookahead = barmerge.lookahead_on)
+else
+    biasDir := 0
+
+bool bullOkBias = biasMode == 'Neutral' or biasMode == 'Bullish' or (biasStep > 0 and biasDir > 0)
+bool bearOkBias = biasMode == 'Neutral' or biasMode == 'Bearish' or (biasStep > 0 and biasDir < 0)
+allowBuy  = bullOkBias and inCalc and timeOk
+allowSell = bearOkBias and inCalc and timeOk
+
+// ---- correlated assets (SMT / PSP) -------------------------------------------------------------------
+bool corrOn = smtEnable or pspEnable
+[cs1, ci1, cs2, ci2] = resolveCorr()
+bool has1 = corrOn and cs1 != ''
+bool has2 = corrOn and cs2 != ''
+string rs1 = has1 ? cs1 : syminfo.tickerid
+string rs2 = has2 ? cs2 : syminfo.tickerid
+[aHi, aLo, aCl, aOp] = request.security(rs1, timeframe.period, [high, low, close, open])
+[bHi, bLo, bCl, bOp] = request.security(rs2, timeframe.period, [high, low, close, open])
+[aLH, aLL, aH1, aL1, aO1, aC1, aH2, aL2, aO2, aC2, aH3, aL3, aO3, aC3] = f_corrTrack(aHi, aLo, aCl, aOp, periodChanged)
+[bLH, bLL, bH1, bL1, bO1, bC1, bH2, bL2, bO2, bC2, bH3, bL3, bO3, bC3] = f_corrTrack(bHi, bLo, bCl, bOp, periodChanged)
+
+string nameA = has1 ? symName(cs1) : ''
+string nameB = has2 ? symName(cs2) : ''
+
+// SMT for a C2-closure model (swing = most recent completed candle, previous = the one before it)
+bool s2bA = smtEnable and has1 and smtBullTest(ci1, aH1, aL1, aH2, aL2)
+bool s2bB = smtEnable and has2 and smtBullTest(ci2, bH1, bL1, bH2, bL2)
+bool s2rA = smtEnable and has1 and smtBearTest(ci1, aH1, aL1, aH2, aL2)
+bool s2rB = smtEnable and has2 and smtBearTest(ci2, bH1, bL1, bH2, bL2)
+// SMT for a C3-closure model (swing = completed candle 2, previous = completed candle 3)
+bool s3bA = smtEnable and has1 and smtBullTest(ci1, aH2, aL2, aH3, aL3)
+bool s3bB = smtEnable and has2 and smtBullTest(ci2, bH2, bL2, bH3, bL3)
+bool s3rA = smtEnable and has1 and smtBearTest(ci1, aH2, aL2, aH3, aL3)
+bool s3rB = smtEnable and has2 and smtBearTest(ci2, bH2, bL2, bH3, bL3)
+// Early SMT (live period vs the previous completed period)
+bool eSbA = smtEnable and has1 and smtBullTest(ci1, aLH, aLL, aH1, aL1)
+bool eSbB = smtEnable and has2 and smtBullTest(ci2, bLH, bLL, bH1, bL1)
+bool eSrA = smtEnable and has1 and smtBearTest(ci1, aLH, aLL, aH1, aL1)
+bool eSrB = smtEnable and has2 and smtBearTest(ci2, bLH, bLL, bH1, bL1)
+
+ctx.smt2Bull    := s2bA or s2bB
+ctx.smt2Bear    := s2rA or s2rB
+ctx.smt3Bull    := s3bA or s3bB
+ctx.smt3Bear    := s3rA or s3rB
+ctx.smtTxt2Bull := joinNames(s2bA, nameA, s2bB, nameB)
+ctx.smtTxt2Bear := joinNames(s2rA, nameA, s2rB, nameB)
+ctx.smtTxt3Bull := joinNames(s3bA, nameA, s3bB, nameB)
+ctx.smtTxt3Bear := joinNames(s3rA, nameA, s3rB, nameB)
+ctx.eSmtBull    := eSbA or eSbB
+ctx.eSmtBear    := eSrA or eSrB
+ctx.eTxtBull    := joinNames(eSbA, nameA, eSbB, nameB)
+ctx.eTxtBear    := joinNames(eSrA, nameA, eSrB, nameB)
+
+// PSP: primary asset candle colours vs correlated colours. Completed candle 1 = most recent.
+float pO1 = pers.size() > 1 ? pers.get(1).o : na
+float pC1 = pers.size() > 1 ? pers.get(1).c : na
+float pO2 = pers.size() > 2 ? pers.get(2).o : na
+float pC2 = pers.size() > 2 ? pers.get(2).c : na
+float pO3 = pers.size() > 3 ? pers.get(3).o : na
+float pC3 = pers.size() > 3 ? pers.get(3).c : na
+bool useC1 = pspMode != 'C2'
+bool useC2 = pspMode != 'C1'
+// C2-closure model: C2 = completed 1, C1 = completed 2
+bool k2c2 = pspEnable and useC2 and ((has1 and pspTest(ci1, pO1, pC1, aO1, aC1)) or (has2 and pspTest(ci2, pO1, pC1, bO1, bC1)))
+bool k2c1 = pspEnable and useC1 and ((has1 and pspTest(ci1, pO2, pC2, aO2, aC2)) or (has2 and pspTest(ci2, pO2, pC2, bO2, bC2)))
+// C3-closure model: C2 = completed 2, C1 = completed 3
+bool k3c2 = pspEnable and useC2 and ((has1 and pspTest(ci1, pO2, pC2, aO2, aC2)) or (has2 and pspTest(ci2, pO2, pC2, bO2, bC2)))
+bool k3c1 = pspEnable and useC1 and ((has1 and pspTest(ci1, pO3, pC3, aO3, aC3)) or (has2 and pspTest(ci2, pO3, pC3, bO3, bC3)))
+ctx.psp2    := k2c1 or k2c2
+ctx.psp3    := k3c1 or k3c2
+ctx.pspTxt2 := (k2c1 ? 'C1' : '') + ((k2c1 and k2c2) ? '+' : '') + (k2c2 ? 'C2' : '')
+ctx.pspTxt3 := (k3c1 ? 'C1' : '') + ((k3c1 and k3c2) ? '+' : '') + (k3c2 ? 'C2' : '')
+
+bool up = close > open
+bool dw = close < open
+bool eq = close == open
+
+var float bullLevelFixed = na
+var int   bullIndexFixed = na
+var float bearLevelFixed = na
+var int   bearIndexFixed = na
+
+[bl, bi] = f_scanBull(l0, bullLevelFixed, bullIndexFixed)
+bullLevelFixed := bl
+bullIndexFixed := bi
+[sl, si] = f_scanBear(h0, bearLevelFixed, bearIndexFixed)
+bearLevelFixed := sl
+bearIndexFixed := si
+
+var bool bullReclaimed  = false
+var int  bullReclaimBar = na
+var bool bearReclaimed  = false
+var int  bearReclaimBar = na
+
+bullPeriodSweep = validTf and periodCount >= 2 and l0 < l1
+bearPeriodSweep = validTf and periodCount >= 2 and h0 > h1
+
+newBullLevel = not na(bullIndexFixed) and (na(bullIndexFixed[1]) or bullIndexFixed != bullIndexFixed[1])
+if newBullLevel
+    bullReclaimed  := false
+    bullReclaimBar := na
+// a CISD needs a CLOSE beyond the level, so the check only runs on a confirmed bar
+if not na(bullLevelFixed) and not bullReclaimed and close > bullLevelFixed and barstate.isconfirmed
+    bullReclaimed  := true
+    bullReclaimBar := bar_index
+    if bullPeriodSweep and allowBuy
+        drawEarlyCisd(true, bullLevelFixed, bullIndexFixed, bar_index)
+        if showEarlyCisd and showIcCisd
+            earlyBull := newEarlyTracker(true, bullLevelFixed, bullIndexFixed, bar_index)
+
+newBearLevel = not na(bearIndexFixed) and (na(bearIndexFixed[1]) or bearIndexFixed != bearIndexFixed[1])
+if newBearLevel
+    bearReclaimed  := false
+    bearReclaimBar := na
+if not na(bearLevelFixed) and not bearReclaimed and close < bearLevelFixed and barstate.isconfirmed
+    bearReclaimed  := true
+    bearReclaimBar := bar_index
+    if bearPeriodSweep and allowSell
+        drawEarlyCisd(false, bearLevelFixed, bearIndexFixed, bar_index)
+        if showEarlyCisd and showIcCisd
+            earlySell := newEarlyTracker(false, bearLevelFixed, bearIndexFixed, bar_index)
+
+candleOffset = candleOffsetIn + 10
+
+if periodChanged
+    htfCandles.unshift(newHtfCandle())
+    while htfCandles.size() > htfCandleCount
+        htfCandles.pop().delete()
+    htfOpenBar := bar_index
+    if showLH
+        if hLines.size() > 0
+            line.set_x2(hLines.first(), bar_index)
+            line.set_x2(lLines.first(), bar_index)
+        hLines.unshift(newLHLine(high))
+        lLines.unshift(newLHLine(low))
+        while hLines.size() > htfCandleCount
+            line.delete(hLines.pop())
+        while lLines.size() > htfCandleCount
+            line.delete(lLines.pop())
+else if htfCandles.size() > 0
+    htfCandles.set(0, htfCandles.first().update(high, low, close, bar_index))
+
+if showHtfDaily
+    htfDailyCandles := manageExtraHTF(htfDailyCandles, "1D", 1)
+
+if showHtf4H
+    htf4HCandles := manageExtraHTF(htf4HCandles, "240", 1)
+
+if showLH and htfCandles.size() > 0 and hLines.size() > 0
+    curCandle = htfCandles.first()
+    updateLHLine(hLines.first(), curCandle.h)
+    updateLHLine(lLines.first(), curCandle.l)
+
+if periodChanged
+    state.prevC2Buy  := c2Buy[1]
+    state.prevC2Sell := c2Sell[1]
+
+// C3 closure (site: used when C2 swept C1 but gave no reversal closure; C3 then closes beyond C2).
+// Common core of the three site descriptions: C2 swept C1, C2 did NOT close back inside C1's range,
+// C3 holds C2's extreme, and C3 closes beyond C2's body (or beyond C2's range if the strict rule is chosen).
+bool c3BuyTrigger  = false
+bool c3SellTrigger = false
+if periodChanged and periodCount >= 4 and pers.size() >= 4
+    Per t3 = pers.get(1)
+    Per t2 = pers.get(2)
+    Per t1 = pers.get(3)
+    c3BuyTrigger  := t2.l < t1.l and t2.c <= t1.l and t3.l >= t2.l and (c3Strong ? t3.c > t2.h : t3.c > math.max(t2.o, t2.c))
+    c3SellTrigger := t2.h > t1.h and t2.c >= t1.h and t3.h <= t2.h and (c3Strong ? t3.c < t2.l : t3.c < math.min(t2.o, t2.c))
+
+c2BuyTrigger  = periodChanged and state.prevC2Buy
+c2SellTrigger = periodChanged and state.prevC2Sell
+
+if c2BuyTrigger and allowBuy and bullReclaimed[1]
+    consumeLastEarlyCisd(bullEarlyCisdRecords)
+
+if c2SellTrigger and allowSell and bearReclaimed[1]
+    consumeLastEarlyCisd(bearEarlyCisdRecords)
+
+if pers.size() >= 4
+    buySetup  := processC2(c2BuyTrigger, allowBuy, true, pers.get(1), pers.get(2), bullLevelFixed[1], bullIndexFixed[1], bullReclaimed[1], bullReclaimBar[1], buySetup)
+    sellSetup := processC2(c2SellTrigger, allowSell, false, pers.get(1), pers.get(2), bearLevelFixed[1], bearIndexFixed[1], bearReclaimed[1], bearReclaimBar[1], sellSetup)
+    buySetup  := processC3(c3BuyTrigger, allowBuy, true, pers.get(1), pers.get(2), pers.get(3), bullLevelFixed[1], bullIndexFixed[1], bullReclaimed[1], bullReclaimBar[1], buySetup)
+    sellSetup := processC3(c3SellTrigger, allowSell, false, pers.get(1), pers.get(2), pers.get(3), bearLevelFixed[1], bearIndexFixed[1], bearReclaimed[1], bearReclaimBar[1], sellSetup)
+
+// preview sweep lines: C1 is the 3rd candle of a C2 model and the 4th candle of a C3 model (index 0 = live candle)
+markTrigger(c2BuyTrigger, allowBuy and showC2, 2, true)
+markTrigger(c2SellTrigger, allowSell and showC2, 2, false)
+markTrigger(c3BuyTrigger, allowBuy and showC3, 3, true)
+markTrigger(c3SellTrigger, allowSell and showC3, 3, false)
+
+buySetup  := buySetup.extendAndCheck()
+sellSetup := sellSetup.extendAndCheck()
+
+buySetup  := buySetup.checkC4Invalid()
+sellSetup := sellSetup.checkC4Invalid()
+
+buySetup  := buySetup.checkCisdConfirm()
+sellSetup := sellSetup.checkCisdConfirm()
+
+// check every persistent dot against the current bar BEFORE new dots can form on it
+icMarkTakenAll()
+
+buySetup  := buySetup.updateIc()
+sellSetup := sellSetup.updateIc()
+
+// Early (live) protected swings inside the C2 candle. The first bar of a new HTF period belongs to the next candle,
+// so the trackers are not stepped on it; they were adopted by the model above or are resolved below.
+if not periodChanged
+    earlyBull := earlyBull.updateIc()
+    earlySell := earlySell.updateIc()
+
+if periodChanged
+    if not na(earlyBull)
+        if earlyBull.pcStamp < periodCount
+            if not earlyBull.dead
+                discardEarly(earlyBull)
+            earlyBull := na
+    if not na(earlySell)
+        if earlySell.pcStamp < periodCount
+            if not earlySell.dead
+                discardEarly(earlySell)
+            earlySell := na
+
+if showVlines and periodChanged
+    vLines.unshift(line.new(bar_index, low - ta.tr, bar_index, high + ta.tr, xloc.bar_index, extend.both, lineColor, lineStyleFromStr(lineStyle), lineWidth))
+    while vLines.size() > htfCandleCount
+        line.delete(vLines.pop())
+
+// Previous EQ on the chart: the 50% of the previous HTF candle, extended through the current candle
+if periodChanged and peqShow and peqDisplay != 'HTF Candles' and pers.size() > 1
+    Per pp = pers.get(1)
+    float peqVal = (pp.h + pp.l) / 2
+    peqLines.unshift(line.new(bar_index, peqVal, bar_index, peqVal, color = peqColor, style = lineStyleFromStr(peqStyle), width = 1))
+    while peqLines.size() > 3
+        line.delete(peqLines.pop())
+if peqShow and peqDisplay != 'HTF Candles' and peqLines.size() > 0
+    line.set_x2(peqLines.first(), bar_index)
+
+//#region [KEY LEVELS]
+
+var array<line>  pdhLines = array.new<line>()
+var array<label> pdhLbls  = array.new<label>()
+var array<line>  pdlLines = array.new<line>()
+var array<label> pdlLbls  = array.new<label>()
+var array<line>  midLines = array.new<line>()
+var array<label> midLbls  = array.new<label>()
+var array<line>  mktLines = array.new<line>()
+var array<label> mktLbls  = array.new<label>()
+
+var float klDayH = na
+var float klDayL = na
+var float klPDH  = na
+var float klPDL  = na
+
+addKL(array<line> lns, array<label> lbs, float price, string txt, color clr, string sty, int wdt) =>
+    if not na(price)
+        string lblText = klShowPrice ? txt + ' (' + str.tostring(price, format.mintick) + ')' : txt
+        ln = line.new(bar_index, price, bar_index, price, xloc.bar_index, extend.none, clr, lineStyleFromStr(sty), wdt)
+        lb = klShowLabel ? label.new(bar_index, price, lblText, xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = clr, size = textSize(klLabelSize)) : na
+        lns.push(ln)
+        lbs.push(lb)
+        while lns.size() > klHistory
+            line.delete(lns.shift())
+            oldLbl = lbs.shift()
+            if not na(oldLbl)
+                label.delete(oldLbl)
+
+// Only the newest line of each level keeps extending; older ones stay frozen.
+extendKL(array<line> lns, array<label> lbs) =>
+    if lns.size() > 0
+        line.set_x2(lns.last(), bar_index)
+        lb = lbs.last()
+        if not na(lb)
+            label.set_x(lb, bar_index)
+
+// Day-boundary detection (evaluated on every bar so history[] stays consistent)
+int  klShiftPD   = klDayStart == '6 PM' ? 18 * 3600000 : 0
+int  klShift6PM  = 18 * 3600000
+bool newPdDay    = dayofmonth(time - klShiftPD, klTz)  != dayofmonth(time[1] - klShiftPD, klTz)
+bool newMidnight = dayofmonth(time, klTz)              != dayofmonth(time[1], klTz)
+bool newSixPm    = dayofmonth(time - klShift6PM, klTz) != dayofmonth(time[1] - klShift6PM, klTz)
+
+// Track current-day high/low, roll into previous-day values on a new day
+if newPdDay
+    klPDH  := klDayH
+    klPDL  := klDayL
+    klDayH := high
+    klDayL := low
+else
+    klDayH := na(klDayH) ? high : math.max(klDayH, high)
+    klDayL := na(klDayL) ? low  : math.min(klDayL, low)
+
+if klShow and timeframe.isintraday
+    if newPdDay and not na(klPDH)
+        if showPDH
+            addKL(pdhLines, pdhLbls, klPDH, 'PDH', pdhColor, pdhStyle, pdhWidth)
+        if showPDL
+            addKL(pdlLines, pdlLbls, klPDL, 'PDL', pdlColor, pdlStyle, pdlWidth)
+    if newMidnight and showMidOpen
+        addKL(midLines, midLbls, open, 'M OPEN', midOpenColor, midOpenStyle, midOpenWidth)
+    if newSixPm and showMktOpen
+        addKL(mktLines, mktLbls, open, 'D OPEN', mktOpenColor, mktOpenStyle, mktOpenWidth)
+
+    extendKL(pdhLines, pdhLbls)
+    extendKL(pdlLines, pdlLbls)
+    extendKL(midLines, midLbls)
+    extendKL(mktLines, mktLbls)
+
+//#endregion
+
+//#region [SESSION LEVELS]
+
+type SessTracker
+    float hi
+    float lo
+    int   hiBar
+    int   loBar
+    array<line>  hiLines
+    array<label> hiLbls
+    array<line>  loLines
+    array<label> loLbls
+    bool         hiSwept
+    bool         loSwept
+
+var SessTracker sess1 = SessTracker.new(na, na, na, na, array.new<line>(), array.new<label>(), array.new<line>(), array.new<label>(), false, false)
+var SessTracker sess2 = SessTracker.new(na, na, na, na, array.new<line>(), array.new<label>(), array.new<line>(), array.new<label>(), false, false)
+
+sessLabelText(string txt, float price) =>
+    klShowPrice ? txt + ' (' + str.tostring(price, format.mintick) + ')' : txt
+
+newSessLine(array<line> lns, array<label> lbs, float price, string txt, color clr) =>
+    ln = line.new(bar_index, price, bar_index, price, xloc.bar_index, extend.none, clr, lineStyleFromStr(sessStyle), sessWidth)
+    lb = klShowLabel ? label.new(bar_index, price, sessLabelText(txt, price), xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = clr, size = textSize(klLabelSize)) : na
+    lns.push(ln)
+    lbs.push(lb)
+    while lns.size() > sessHistory
+        line.delete(lns.shift())
+        oldLbl = lbs.shift()
+        if not na(oldLbl)
+            label.delete(oldLbl)
+
+updateSessLine(array<line> lns, array<label> lbs, int x1, float price, string txt) =>
+    if lns.size() > 0
+        line.set_xy1(lns.last(), x1, price)
+        line.set_xy2(lns.last(), bar_index, price)
+        lb = lbs.last()
+        if not na(lb)
+            label.set_xy(lb, bar_index, price)
+            label.set_text(lb, sessLabelText(txt, price))
+
+processSession(SessTracker t, bool inSess, bool started, bool show, string nm, color clr) =>
+    if show and timeframe.isintraday
+        if started
+            t.hi    := high
+            t.lo    := low
+            t.hiBar := bar_index
+            t.loBar := bar_index
+            t.hiSwept := false
+            t.loSwept := false
+            newSessLine(t.hiLines, t.hiLbls, high, nm + ' H', clr)
+            newSessLine(t.loLines, t.loLbls, low,  nm + ' L', clr)
+        else if inSess and not na(t.hi)
+            if high > t.hi
+                t.hi    := high
+                t.hiBar := bar_index
+            if low < t.lo
+                t.lo    := low
+                t.loBar := bar_index
+        // Newest session's lines keep extending to the current bar until swept; older ones stay frozen.
+        if not na(t.hi)
+            if not t.hiSwept
+                updateSessLine(t.hiLines, t.hiLbls, t.hiBar, t.hi, nm + ' H')
+            if not t.loSwept
+                updateSessLine(t.loLines, t.loLbls, t.loBar, t.lo, nm + ' L')
+            // After the session ends, a break of the level freezes the line on the sweep bar (it stays on the chart).
+            if not inSess
+                if not t.hiSwept and high > t.hi
+                    t.hiSwept := true
+                if not t.loSwept and low < t.lo
+                    t.loSwept := true
+
+bool sess1In    = not na(time(timeframe.period, sess1Time, klTz))
+bool sess1Start = sess1In and not sess1In[1]
+bool sess2In    = not na(time(timeframe.period, sess2Time, klTz))
+bool sess2Start = sess2In and not sess2In[1]
+
+processSession(sess1, sess1In, sess1Start, showSess1 and sessShow, sess1Name, sess1Color)
+processSession(sess2, sess2In, sess2Start, showSess2 and sessShow, sess2Name, sess2Color)
+
+//#endregion
+
+//#endregion
+
+// ---- Points of interest on the POI timeframe (site: swing high/low = 3-candle pivot, Understanding Liquidity; FVG, Understanding Fair Value Gaps) ----
+// The last three COMPLETED candles of the POI timeframe (non-repainting). Candle 1 = most recent, 3 = oldest. Display only.
+// With POIs off the request uses the chart timeframe, so it adds no extra data.
+[pH1, pH2, pH3, pL1, pL2, pL3, pT1, pT2, pT3] = request.security(syminfo.tickerid, poiShow ? poiTf : timeframe.period, [high[1], high[2], high[3], low[1], low[2], low[3], time[1], time[2], time[3]], lookahead = barmerge.lookahead_on)
+
+if poiShow and inCalc and not na(pT1) and not na(pT2) and not na(pT3) and pT1 != pT1[1]
+    if poiSwings
+        if pH2 > pH1 and pH2 > pH3
+            line  pln = line.new(pT2, pH2, time, pH2, xloc = xloc.bar_time, color = poiColor, style = line.style_dotted, width = 1)
+            label plb = showLabels ? label.new(time, pH2, 'SH ' + tfLabel(poiTf), xloc = xloc.bar_time, yloc = yloc.price, style = label.style_label_left, color = na, textcolor = poiColor, size = textSize(labelSize), text_font_family = font.family_default) : na
+            poiLvls.push(PoiLvl.new(pH2, pT2, true, pln, plb))
+        if pL2 < pL1 and pL2 < pL3
+            line  pln = line.new(pT2, pL2, time, pL2, xloc = xloc.bar_time, color = poiColor, style = line.style_dotted, width = 1)
+            label plb = showLabels ? label.new(time, pL2, 'SL ' + tfLabel(poiTf), xloc = xloc.bar_time, yloc = yloc.price, style = label.style_label_left, color = na, textcolor = poiColor, size = textSize(labelSize), text_font_family = font.family_default) : na
+            poiLvls.push(PoiLvl.new(pL2, pT2, false, pln, plb))
+    if poiFvg
+        if pL1 > pH3
+            poiGaps.push(PoiGap.new(pL1, pH3, (pL1 + pH3) / 2, pT2, true, box.new(pT2, pL1, time, pH3, xloc = xloc.bar_time, border_color = na, bgcolor = poiBullColor)))
+        if pH1 < pL3
+            poiGaps.push(PoiGap.new(pL3, pH1, (pL3 + pH1) / 2, pT2, false, box.new(pT2, pL3, time, pH1, xloc = xloc.bar_time, border_color = na, bgcolor = poiBearColor)))
+    // keep the newest poiCount of each kind
+    if poiLvls.size() > 0
+        int nHi = 0
+        int nLo = 0
+        for i = poiLvls.size() - 1 to 0
+            PoiLvl q = poiLvls.get(i)
+            bool over = false
+            if q.isHigh
+                nHi += 1
+                over := nHi > poiCount
+            else
+                nLo += 1
+                over := nLo > poiCount
+            if over
+                line.delete(q.ln)
+                if not na(q.lb)
+                    label.delete(q.lb)
+                poiLvls.remove(i)
+    if poiGaps.size() > 0
+        int nBu = 0
+        int nBe = 0
+        for i = poiGaps.size() - 1 to 0
+            PoiGap g = poiGaps.get(i)
+            bool over = false
+            if g.isBull
+                nBu += 1
+                over := nBu > poiCount
+            else
+                nBe += 1
+                over := nBe > poiCount
+            if over
+                box.delete(g.bx)
+                poiGaps.remove(i)
+
+// every bar: a swing high / low is dropped once price takes it (Understanding Liquidity); an FVG is dropped once a candle CLOSES through its 50%
+if poiShow and inCalc
+    if poiLvls.size() > 0
+        for i = poiLvls.size() - 1 to 0
+            PoiLvl q = poiLvls.get(i)
+            bool taken = q.isHigh ? high > q.px : low < q.px
+            if taken
+                line.delete(q.ln)
+                if not na(q.lb)
+                    label.delete(q.lb)
+                poiLvls.remove(i)
+            else
+                line.set_x2(q.ln, time)
+                if not na(q.lb)
+                    label.set_x(q.lb, time)
+    if poiGaps.size() > 0
+        for i = poiGaps.size() - 1 to 0
+            PoiGap g = poiGaps.get(i)
+            bool dead = barstate.isconfirmed and (g.isBull ? close < g.ce : close > g.ce)
+            if dead
+                box.delete(g.bx)
+                poiGaps.remove(i)
+            else
+                box.set_right(g.bx, time)
+
+//#region [PLOT]
+
+if (barstate.islast or barstate.isrealtime) and validTf and htfCandles.size() > 0 and not hideHtf
+    n = htfCandles.size()
+    for i = n - 1 to 0
+        htfCandles.get(i).draw(bar_index + candleOffset + candleSpacing * (n - 1 - i), autoTf)
+    if showHtfOpen and not na(htfOpenBar)
+        curOpenX2 = box.get_right(htfCandles.first().body)
+        // Phase 1: the HTF open now comes from the chart-built period open (o0) instead of request.security
+        if na(htfOpenLn)
+            htfOpenLn := line.new(htfOpenBar, o0, curOpenX2, o0, xloc.bar_index, extend.none, htfOpenColor, lineStyleFromStr(htfOpenStyle), htfOpenWidth)
+        else
+            line.set_xy1(htfOpenLn, htfOpenBar, o0)
+            line.set_xy2(htfOpenLn, curOpenX2, o0)
+            line.set_color(htfOpenLn, htfOpenColor)
+            line.set_style(htfOpenLn, lineStyleFromStr(htfOpenStyle))
+            line.set_width(htfOpenLn, htfOpenWidth)
+    if showHtfTf or showHtfTimer
+        groupHigh = htfCandles.get(0).h
+        for i = 1 to n - 1
+            ch = htfCandles.get(i).h
+            if ch > groupHigh
+                groupHigh := ch
+        centerX      = int(math.round((htfCandles.first().midX + htfCandles.get(n - 1).midX) / 2))
+        htfCloseTime = time_close(autoTf)
+        nowRef       = barstate.isrealtime ? timenow : time_close
+        remainingMs  = htfCloseTime - nowRef
+        htfMinutesVal = tfMins(autoTf)
+        infoParts    = array.new<string>()
+        if showHtfTf
+            infoParts.push(tfLabel(autoTf))
+        if showHtfTimer
+            infoParts.push('(' + formatRemaining(remainingMs, htfMinutesVal >= 60) + ')')
+        infoText = array.join(infoParts, '\n')
+        if na(htfInfoLbl)
+            htfInfoLbl := label.new(centerX, groupHigh + sepOff, infoText, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_down, color = na, textcolor = htfInfoColor, size = textSize(labelSize), text_font_family = font.family_default)
+        else
+            label.set_xy(htfInfoLbl, centerX, groupHigh + sepOff)
+            label.set_text(htfInfoLbl, infoText)
+            label.set_textcolor(htfInfoLbl, htfInfoColor)
+    else if not na(htfInfoLbl)
+        label.delete(htfInfoLbl)
+        htfInfoLbl := na
+    for i = n - 1 to 0
+        c = htfCandles.get(i)
+        if i > 0
+            nextC = htfCandles.get(i - 1)
+            line.set_x2(c.eqLine, nextC.midX)
+            if peqShow and peqDisplay != 'Chart' and i == 1
+                line.set_color(c.eqLine, peqColor)
+                line.set_style(c.eqLine, lineStyleFromStr(peqStyle))
+        if showSweep and sweepDisplay != 'Chart' and (c.triggerBuy or c.triggerSell) and i > 0
+            nextC = htfCandles.get(i - 1)
+            price = c.triggerBuy ? c.l : c.h
+            sweepEndX = nextC.midX + 4
+            if na(c.sweepLine)
+                c.sweepLine := line.new(c.midX, price, sweepEndX, price, color = sweepClr, style = lineStyleFromStr(sweepStyle), width = sweepWidth)
+            else
+                line.set_xy1(c.sweepLine, c.midX, price)
+                line.set_xy2(c.sweepLine, sweepEndX, price)
+                line.set_color(c.sweepLine, sweepClr)
+                line.set_style(c.sweepLine, lineStyleFromStr(sweepStyle))
+                line.set_width(c.sweepLine, sweepWidth)
+
+    // ---- Daily candle block (placed just right of the main HTF block) ----
+    int htfExtraStart = candleOffset + (htfCandleCount - 1) * candleSpacing + bodyW + 2 * candleSpacing
+    int htfDailyStart = htfExtraStart + (showHtf4H ? 2 * candleSpacing : 0)
+
+    if showHtfDaily and htfDailyCandles.size() > 0
+        htfDailyCandles.get(0).draw(bar_index + htfDailyStart, "1D")
+        float htfDHigh   = htfDailyCandles.get(0).h
+        int   htfDCenter = bar_index + htfDailyStart + 1
+
+        string htfDInfoText = tfLabel("1D")
+        if showHtfTimer
+            int htfDRemainingMs = time_close("1D") - (barstate.isrealtime ? timenow : time_close)
+            htfDInfoText := htfDInfoText + '\n(' + formatRemaining(htfDRemainingMs, true) + ')'
+
+        if na(htfDailyInfoLbl)
+            htfDailyInfoLbl := label.new(htfDCenter, htfDHigh, htfDInfoText, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_down, color = na, textcolor = htfInfoColor, size = textSize(labelSize), text_font_family = font.family_default)
+        else
+            label.set_xy(htfDailyInfoLbl, htfDCenter, htfDHigh)
+            label.set_text(htfDailyInfoLbl, htfDInfoText)
+            label.set_textcolor(htfDailyInfoLbl, htfInfoColor)
+    else if not na(htfDailyInfoLbl)
+        label.delete(htfDailyInfoLbl)
+        htfDailyInfoLbl := na
+
+    // ---- 4H candle block (sits to the right of the Daily candle, or the main block if Daily is off) ----
+    int htf4HStart = htfExtraStart
+
+    if showHtf4H and htf4HCandles.size() > 0
+        htf4HCandles.get(0).draw(bar_index + htf4HStart, "240")
+        float htf4HHigh   = htf4HCandles.get(0).h
+        int   htf4HCenter = bar_index + htf4HStart + 1
+
+        string htf4HInfoText = tfLabel("240")
+        if showHtfTimer
+            int htf4HRemainingMs = time_close("240") - (barstate.isrealtime ? timenow : time_close)
+            htf4HInfoText := htf4HInfoText + '\n(' + formatRemaining(htf4HRemainingMs, true) + ')'
+
+        if na(htf4HInfoLbl)
+            htf4HInfoLbl := label.new(htf4HCenter, htf4HHigh, htf4HInfoText, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_down, color = na, textcolor = htfInfoColor, size = textSize(labelSize), text_font_family = font.family_default)
+        else
+            label.set_xy(htf4HInfoLbl, htf4HCenter, htf4HHigh)
+            label.set_text(htf4HInfoLbl, htf4HInfoText)
+            label.set_textcolor(htf4HInfoLbl, htfInfoColor)
+    else if not na(htf4HInfoLbl)
+        label.delete(htf4HInfoLbl)
+        htf4HInfoLbl := na
+else
+    if not na(htfInfoLbl)
+        label.delete(htfInfoLbl)
+        htfInfoLbl := na
+    if not na(htfDailyInfoLbl)
+        label.delete(htfDailyInfoLbl)
+        htfDailyInfoLbl := na
+    if not na(htf4HInfoLbl)
+        label.delete(htf4HInfoLbl)
+        htf4HInfoLbl := na
+
+// ---- info table -----------------------------------------------------------------------------------
+string warnTxt = ''
+if showWarnings
+    if not validTf
+        warnTxt := modelType == 'Auto' ? 'Auto has no fractal for the ' + tfLabel(chartTf) + ' chart. Choose a fractal.' : 'Chart timeframe is above the fractal LTF.'
+    else if biasStep > 0 and not biasOk
+        warnTxt := 'Auto Bias: no higher fractal above this pair.'
+    else if (smtEnable or pspEnable) and not has1
+        warnTxt := 'SMT/PSP: no correlated pair for ' + syminfo.ticker + '. Use Custom.'
+
+bool showWarnRow = showWarnings and warnTxt != ''
+
+// latest model (either direction) for the checklist rows - filled on the last bar only
+C2Setup latestSetup = na
+string  setupL1  = 'Setup : none'
+string  setupL2  = ''
+string  setupL3  = ''
+color   setupClr = tbl_text_color
+if barstate.islast and tbl_show_setup
+    int bCr = buyRecords.size() > 0 ? buyRecords.last().creationBar : -1
+    int sCr = sellRecords.size() > 0 ? sellRecords.last().creationBar : -1
+    if bCr >= 0 or sCr >= 0
+        latestSetup := bCr >= sCr ? buyRecords.last().setup : sellRecords.last().setup
+    if not na(latestSetup)
+        int psLive = 0
+        if not na(latestSetup.icList)
+            for ic in latestSetup.icList
+                if not ic.taken
+                    psLive += 1
+        string stTxt = latestSetup.dead ? 'XC2' : latestSetup.c4Invalid ? 'XC4' : latestSetup.phase == 1 ? 'C3 phase' : latestSetup.phase == 2 ? 'C4 phase' : latestSetup.phase == 3 ? 'C5' : latestSetup.phase == 4 ? 'C6' : 'ended'
+        string tsTxt = latestSetup.tsTested ? 'tested' : (latestSetup.phase == 1 or latestSetup.phase == 2) and not latestSetup.dead ? 'waiting' : 'n/a'
+        string smtState = smtEnable ? ((latestSetup.smt or latestSetup.smtCont) ? 'yes' : 'no') : 'off'
+        string pspState = pspEnable ? (latestSetup.psp ? 'yes' : 'no') : 'off'
+        string poiState = not poiTagShow ? 'off' : latestSetup.poiKind == 1 ? 'swing' : latestSetup.poiKind == 2 ? 'FVG' : latestSetup.poiKind == 3 ? 'swing+FVG' : 'none'
+        setupL1  := 'Setup : ' + (latestSetup.isBull ? 'Bull' : 'Bear') + ' C' + str.tostring(latestSetup.kind) + (latestSetup.ideal ? ' ideal' : '') + ' | ' + stTxt
+        setupL2  := 'CISD ' + (latestSetup.cisdConfirmed ? 'yes' : 'wait') + ' | PS ' + str.tostring(psLive) + ' | T-Spot ' + tsTxt
+        setupL3  := 'SMT ' + smtState + ' | PSP ' + pspState + ' | POI ' + poiState
+        setupClr := latestSetup.isBull ? color.green : color.red
+
+tbl_row_count = 0
+tbl_row_count += tbl_show_symbol ? 1 : 0
+tbl_row_count += tbl_show_tf     ? 1 : 0
+tbl_row_count += tbl_show_model  ? 1 : 0
+tbl_row_count += tbl_show_time   ? 1 : 0
+tbl_row_count += tbl_show_bias   ? 1 : 0
+tbl_row_count += tbl_show_filter ? 1 : 0
+tbl_row_count += tbl_show_smt    ? 1 : 0
+tbl_row_count += tbl_show_chain  ? 1 : 0
+tbl_row_count += tbl_show_setup  ? (na(latestSetup) ? 1 : 3) : 0
+tbl_row_count += showWarnRow     ? 1 : 0
+rowsNeeded = math.max(tbl_row_count, 1)
+
+tbl_sz           = textSize(tbl_text_size)
+tbl_border_width = tbl_hide_border ? 0 : 1
+
+var table wm     = na
+var int   wmRows = 0
+
+if barstate.islast and tbl_show
+    // the table is rebuilt when the number of rows changes (rows appear / disappear with the warnings)
+    if na(wm) or wmRows != rowsNeeded
+        if not na(wm)
+            table.delete(wm)
+        wm := table.new(tablePosition(tbl_pos_vert, tbl_pos_horiz), 1, rowsNeeded,
+             bgcolor      = tbl_bg_color,
+             border_color = tbl_hide_border ? color.new(tbl_bg_color, 100) : tbl_text_color,
+             border_width = tbl_border_width,
+             frame_color  = tbl_hide_border ? color.new(tbl_bg_color, 100) : tbl_text_color,
+             frame_width  = tbl_border_width)
+        wmRows := rowsNeeded
+
+    table.clear(wm, 0, 0, 0, rowsNeeded - 1)
+
+    ltfDisp = tfLabel(modelType == 'Auto' ? chartTf : selLtf)
+    htfDisp = tfLabel(autoTf)
+
+    row = 0
+
+    if tbl_show_symbol
+        table.cell(wm, 0, row, syminfo.ticker, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if tbl_show_tf
+        table.cell(wm, 0, row, 'Chart : ' + tfLabel(chartTf), text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if tbl_show_model
+        modelText = validTf ? ltfDisp + ' - ' + htfDisp + ' Model' : 'Unsupported timeframe'
+        table.cell(wm, 0, row, modelText, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if tbl_show_chain
+        string biasTf = autoTf == '15' ? '4H' : (autoTf == '30' or autoTf == '60') ? 'Daily' : autoTf == '240' ? 'Daily / Weekly' : autoTf == '1D' ? 'Weekly' : autoTf == '1W' ? 'Monthly' : ''
+        string chainTxt = validTf ? (biasTf != '' ? biasTf + ' > ' : '') + htfDisp + ' > ' + ltfDisp : 'n/a'
+        table.cell(wm, 0, row, chainTxt, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if tbl_show_setup
+        table.cell(wm, 0, row, setupL1, text_color = setupClr, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+        if not na(latestSetup)
+            table.cell(wm, 0, row, setupL2, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+            row += 1
+            table.cell(wm, 0, row, setupL3, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+            row += 1
+
+    if tbl_show_time
+        remMs  = time_close(autoTf) - (barstate.isrealtime ? timenow : time_close)
+        remStr = (validTf and barstate.isrealtime) ? formatRemaining(remMs, tfMins(autoTf) >= 60) : 'n/a'
+        table.cell(wm, 0, row, remStr, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if tbl_show_bias
+        biasTxt   = 'Bias : ' + biasMode + (biasStep > 0 ? (biasDir > 0 ? ' (bullish)' : biasDir < 0 ? ' (bearish)' : ' (none)') : '')
+        biasColor = biasMode == 'Bullish' or (biasStep > 0 and biasDir > 0) ? color.green : biasMode == 'Bearish' or (biasStep > 0 and biasDir < 0) ? color.red : tbl_text_color
+        table.cell(wm, 0, row, biasTxt, text_color = biasColor, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if tbl_show_filter
+        filterTxt = 'Time Filter : ' + (tfEnable ? (tfActive ? (timeOk ? 'in window' : 'outside') : 'not applied') : 'off')
+        table.cell(wm, 0, row, filterTxt, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if tbl_show_smt
+        string corrList = cs1 != '' ? symName(cs1) + (ci1 ? ' (inv)' : '') + (cs2 != '' ? ' + ' + symName(cs2) + (ci2 ? ' (inv)' : '') : '') : 'none'
+        smtTxt = 'Corr : ' + corrList + ((smtEnable or pspEnable) ? '' : ' (SMT off)')
+        table.cell(wm, 0, row, smtTxt, text_color = tbl_text_color, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+        row += 1
+
+    if showWarnRow
+        table.cell(wm, 0, row, warnTxt, text_color = color.red, bgcolor = tbl_bg_color, text_size = tbl_sz, text_halign = text.align_center, text_font_family = font.family_default)
+
+if not tbl_show and not na(wm)
+    table.delete(wm)
+    wm := na
+
+//#endregion
